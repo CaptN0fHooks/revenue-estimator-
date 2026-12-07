@@ -1,0 +1,144 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1,viewport-fit=cover">
+<meta name="apple-mobile-web-app-capable" content="yes">
+<meta name="mobile-web-app-capable" content="yes">
+<meta name="apple-mobile-web-app-status-bar-style" content="default">
+<meta name="apple-mobile-web-app-title" content="Earnings">
+<meta name="theme-color" content="#0b6e4f">
+<link rel="manifest" href="/manifest.webmanifest">
+<link rel="apple-touch-icon" href="/apple-touch-icon.png">
+<link rel="stylesheet" href="/style.css">
+<title>Revenue Estimator</title>
+</head>
+<body>
+<header>
+  <div>
+    <div class="title">Revenue Estimator</div>
+    <div class="sub" id="nowLabel"></div>
+  </div>
+  <button class="sync" id="syncBtn" title="Sync with PC"><span class="dot"></span><span id="syncText">…</span></button>
+</header>
+
+<main>
+  <!-- TODAY -->
+  <section id="tab-today" class="tab active">
+    <div class="hero card">
+      <div class="label" id="heroLabel">Earned today</div>
+      <div class="big" id="heroGross">$0.00</div>
+      <div class="row3">
+        <div><span class="k">Take-home</span><span id="heroTake">$0.00</span></div>
+        <div><span class="k">Hours</span><span id="heroHours">0:00</span></div>
+        <div><span class="k">Taxes</span><span id="heroTax">$0.00</span></div>
+      </div>
+      <div class="hrs" id="heroBreakdown"></div>
+    </div>
+
+    <div class="actions" id="actions"></div>
+    <div id="todayFlags"></div>
+
+    <div class="grid" id="summaries"></div>
+
+    <div class="card" id="ytdCard"></div>
+    <div id="notices"></div>
+  </section>
+
+  <!-- SHIFTS -->
+  <section id="tab-shifts" class="tab">
+    <div class="toolbar"><h2>Shifts</h2><button class="primary small" id="addShift">+ Add shift</button></div>
+    <div id="shiftList"></div>
+  </section>
+
+  <!-- PAYCHECKS -->
+  <section id="tab-pay" class="tab">
+    <h2>Paychecks (estimated)</h2>
+    <p class="muted">Each check is computed the way your payroll does it: Single, CA S/0, biweekly. Hours are rounded to 2 decimals per period on the real stub, so expect differences of a few cents.</p>
+    <div id="payList"></div>
+  </section>
+
+  <!-- SETTINGS -->
+  <section id="tab-settings" class="tab">
+    <h2>Sync with PC</h2>
+    <div class="card">
+      <label>Pairing code <input id="code" autocapitalize="characters" autocomplete="off" placeholder="from your PC's setup page"></label>
+      <div class="btnrow"><button class="primary small" id="saveCode">Save &amp; sync</button></div>
+      <p class="muted" id="syncDetail"></p>
+      <p class="muted desktop-only">On this PC: <a href="/setup">Pair your iPhone</a> · <a href="/export.csv">Export all days to Excel (CSV)</a></p>
+    </div>
+
+    <h2>Pay</h2>
+    <form class="card" id="settingsForm">
+      <label>Base hourly rate ($) <input name="base_rate" type="number" step="0.01" inputmode="decimal"></label>
+      <label>First day of any pay period <input name="period_anchor" type="date"></label>
+      <label>Days per pay period <input name="period_days" type="number" step="1"></label>
+      <label>Payday = days after period end <input name="pay_date_offset_days" type="number" step="1"></label>
+      <label>CA withholding allowances (DE 4) <input name="ca_allowances" type="number" step="1"></label>
+      <label>Extra federal withholding / check ($) <input name="fed_extra_per_period" type="number" step="0.01" inputmode="decimal"></label>
+      <label>Extra CA withholding / check ($) <input name="ca_extra_per_period" type="number" step="0.01" inputmode="decimal"></label>
+
+      <h3>Year-to-date from your last paystub</h3>
+      <p class="muted">Shifts on or before "As of" are not added on top, so they aren't counted twice. Update these whenever you get a new stub.</p>
+      <label>As of (period end date) <input name="b_as_of" type="date"></label>
+      <label>YTD gross <input name="b_ytd_gross" type="number" step="0.01" inputmode="decimal"></label>
+      <label>YTD federal <input name="b_ytd_federal" type="number" step="0.01" inputmode="decimal"></label>
+      <label>YTD Social Security <input name="b_ytd_social_security" type="number" step="0.01" inputmode="decimal"></label>
+      <label>YTD Medicare <input name="b_ytd_medicare" type="number" step="0.01" inputmode="decimal"></label>
+      <label>YTD California <input name="b_ytd_california" type="number" step="0.01" inputmode="decimal"></label>
+      <label>YTD CA SDI <input name="b_ytd_ca_sdi" type="number" step="0.01" inputmode="decimal"></label>
+      <label>YTD declared tips <input name="b_ytd_tips" type="number" step="0.01" inputmode="decimal"></label>
+      <label>YTD net pay <input name="b_ytd_net" type="number" step="0.01" inputmode="decimal"></label>
+      <label>Sick leave available (hours) <input name="b_sick_hours_available" type="number" step="0.01" inputmode="decimal"></label>
+      <div class="btnrow"><button class="primary small" type="submit">Save settings</button></div>
+    </form>
+
+    <h2>What this app does (and doesn't)</h2>
+    <div class="card muted small-text" id="about">
+      <p>This is a calculator, not legal or tax advice. Your real paystub is always the official record.</p>
+      <p><b>California rules it applies:</b> 1.5× over 8 h/day, 2× over 12 h/day, 1.5× over 40 straight-time h/week (no double counting), and the 7th consecutive day in a workweek (1.5× first 8 h, 2× after). It checks meal breaks: a 30-min break must start before the end of your 5th hour, and a second before the end of your 10th. It shows how many 10-min paid rest breaks you were due. Sick leave builds at 1 h per 30 h worked.</p>
+      <p><b>Withholding:</b> federal (IRS Pub 15-T, Single), California (EDD DE 44, S/0), Social Security 6.2% up to $184,500, Medicare 1.45%, CA SDI 1.3% (2026). There is no Huntington Beach or Orange County income tax and no local minimum wage.</p>
+      <p><b>Tips:</b> cash tips you declare are taxed through payroll and taken out of your check, because you already have them. "Take-home" counts check + tips.</p>
+      <p><b>Federal "no tax on tips / overtime" (2025–2028):</b> these lower your federal income tax when you file. They don't change withholding, Social Security, Medicare or California tax. Only the half-time premium for hours over 40 in a week counts (not California daily OT). The app shows these amounts for reference only.</p>
+      <p><b>Not automatic:</b> reporting-time pay (sent home early), split-shift premium, and missed rest breaks. Add any premium hours you were paid on the shift.</p>
+    </div>
+  </section>
+</main>
+
+<nav>
+  <button data-tab="today" class="active">Today</button>
+  <button data-tab="shifts">Shifts</button>
+  <button data-tab="pay">Paychecks</button>
+  <button data-tab="settings">Settings</button>
+</nav>
+
+<dialog id="dlg">
+  <form method="dialog" id="dlgForm">
+    <h3 id="dlgTitle">Shift</h3>
+    <label>Clock in <input type="datetime-local" name="clock_in" step="60" required></label>
+    <label>Clock out <input type="datetime-local" name="clock_out" step="60"></label>
+    <div id="dlgBreaks"></div>
+    <button type="button" class="small" id="dlgAddBreak">+ Meal break</button>
+    <label>Declared cash tips ($) <input type="number" name="tips" step="0.01" inputmode="decimal"></label>
+    <label>Meal/rest premium hours paid <input type="number" name="premium_hours" step="1" inputmode="numeric"></label>
+    <label>Note <input name="note"></label>
+    <div class="btnrow">
+      <button type="button" class="danger small" id="dlgDelete">Delete</button>
+      <span style="flex:1"></span>
+      <button value="cancel" class="small" formnovalidate>Cancel</button>
+      <button value="save" class="primary small">Save</button>
+    </div>
+  </form>
+</dialog>
+
+<dialog id="tipsDlg">
+  <form method="dialog">
+    <h3>Clocked out</h3>
+    <label>Cash tips to declare for this shift ($) <input type="number" id="tipsIn" step="0.01" inputmode="decimal" placeholder="0.00"></label>
+    <div class="btnrow"><span style="flex:1"></span><button value="skip" class="small">No tips</button><button value="ok" class="primary small">Save</button></div>
+  </form>
+</dialog>
+
+<script type="module" src="/app.js"></script>
+</body>
+</html>

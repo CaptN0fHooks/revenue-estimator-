@@ -1,0 +1,11 @@
+[package]
+name = "wage_core"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+description = "California hourly pay + withholding estimator (shared by phone and desktop)"
+
+[dependencies]
+serde = { version = "1", features = ["derive"] }
+serde_json = "1"
+chrono = { version = "0.4", default-features = false, features = ["serde", "std"] }

@@ -1,0 +1,104 @@
+# Revenue Estimator
+
+A personal pay tracker for an hourly, non-exempt restaurant job in Huntington Beach, California.
+Clock in and out on your iPhone and see a live estimate of what you've earned today, this week,
+this pay period, this month and this year, before and after taxes. When you get home, it syncs
+to your Windows PC.
+
+Everything stays on your own devices. There is no cloud and no account.
+
+```
+ iPhone (Home Screen app)                 Windows 11 PC
+ ┌──────────────────────┐   home Wi-Fi    ┌──────────────────────────────┐
+ │ Clock in / out       │ ── HTTPS ────▶  │ revenue-estimator.exe        │
+ │ Live earnings        │ ◀─ sync ─────── │  • master copy (store.json)  │
+ │ Works offline        │  pairing code   │  • desktop view (localhost)  │
+ │ Rust engine (WASM)   │                 │  • CSV export for Excel      │
+ └──────────────────────┘                 └──────────────────────────────┘
+          both run the same Rust pay/tax engine: core/
+```
+
+## Why it's built this way
+
+Apple only lets you build an installable iPhone app on a Mac, with a paid developer account or a
+re-install every 7 days. This project avoids that. The PC app serves the phone app over your home
+Wi-Fi, you add it to your Home Screen once, and from then on it opens like a normal app, works
+offline at work, and syncs when you're home. All the pay and tax math is Rust. The phone runs it
+as WebAssembly and the PC runs it natively, so both always give the same numbers.
+
+## Accuracy
+
+The withholding engine was checked against three real paystubs (pay dates 10/30, 11/13 and
+11/27/2026). Every line matched to the cent: Federal W/H (S), Social Security, Medicare,
+California W/H (S/0) and CA SDI. See `cargo test -p wage_core` (`paystub_*` tests).
+
+## What it calculates
+
+| Area | Rule |
+|---|---|
+| Daily overtime | 1.5× over 8 h in a workday, 2× over 12 h (Labor Code §510) |
+| Weekly overtime | 1.5× for straight-time hours over 40 per workweek, never counting an hour twice |
+| 7th consecutive day | 1.5× for the first 8 h, 2× after that |
+| Meal breaks | Flags a missing or late first meal (must start by the end of hour 5), a missing second meal (by the end of hour 10), and breaks under 30 min. Gives a live warning before the hour-5 deadline. |
+| Rest breaks | Shows how many paid 10-min breaks you were due |
+| Premium pay | You can add the meal/rest premium hours you were paid (1 h of pay each) |
+| Paid sick leave | 1 h per 30 h worked, added to the balance from your last stub |
+| Tips | Declared cash tips are taxed through payroll and subtracted from the check, as on your stub |
+| Withholding | Federal Pub 15-T (Single), CA DE 44 Method B (S/0), SS 6.2% to $184,500, Medicare 1.45% (+0.9% over $200k), CA SDI 1.3% (no cap) |
+| Local | Huntington Beach and Orange County have no local income tax and no local minimum wage. The state minimum ($16.90 in 2026, $17.40 in 2027) is checked. |
+| Federal 2025–2028 deductions | Shows the "qualified overtime" amount (half-time premium on hours over 40/week; California daily OT doesn't count). It's a filing-time deduction and doesn't change withholding. |
+
+Not automatic: reporting-time pay, split-shift premium and missed rest breaks. Add any of these
+as premium hours on the shift.
+
+Daily take-home is attributed marginally. Each day's taxes are how much that day added to the
+current paycheck's withholding, so the daily numbers add up exactly to the paycheck estimate.
+
+### Updating each January
+
+Tax tables live in `core/src/tax.rs`. 2027 is pre-filled with the announced SDI rate (1.4%) and
+minimum wage ($17.40), but 2026 brackets are used until the official IRS/EDD 2027 tables are
+entered. Until then the app shows a notice. Add `tables_2027()` and rebuild.
+
+## Setup (once)
+
+1. **On the PC:** run `revenue-estimator.exe`. When Windows Firewall asks, allow it on Private
+   networks. It opens the desktop view in your browser.
+2. Open **http://localhost:8080/setup** and follow the three steps:
+   1. Scan QR 1 with the iPhone camera, install the certificate profile, then turn it on under
+      *Settings › General › About › Certificate Trust Settings*.
+   2. Scan QR 2. It opens the app in Safari. Tap *Share › Add to Home Screen*.
+   3. Open the Home Screen app, go to Settings, and enter the pairing code.
+3. Add the shifts you've worked since your last paystub (Shifts tab), so the current pay period
+   is complete.
+
+Day to day: open the app, tap **Clock in**. Tap **Start meal break** / **End meal break**. Tap
+**Clock out** and enter any cash tips. When you're home with the PC app running, opening the app
+syncs it.
+
+After each new paystub, update the year-to-date numbers in Settings so year totals and the
+Social Security cap stay right.
+
+## Data and privacy
+
+* PC: `%APPDATA%\RevenueEstimator\store.json` (shifts and settings), plus a certificate authority
+  key that exists only on your PC.
+* iPhone: the app's local storage.
+* The phone can only sync with the pairing code. On the PC's plain-HTTP port, other devices can
+  only reach the setup page and the certificate.
+
+## Build
+
+```powershell
+# Windows 11, with Rust from https://rustup.rs
+./build.ps1        # → dist\revenue-estimator.exe
+```
+```bash
+./build.sh windows # cross-compile from Linux (needs mingw-w64)
+```
+GitHub Actions also builds `revenue-estimator.exe` on every push (Actions tab › artifacts).
+
+Layout: `core/` pay and tax engine and tests · `wasm/` WebAssembly bridge · `desktop/` PC
+hub (axum + rustls) · `web/` the app UI.
+
+*This is an estimator, not legal or tax advice. Your paystub is the official record.*
