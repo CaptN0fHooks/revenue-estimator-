@@ -299,7 +299,7 @@ async fn setup_page(State(st): State<Shared>, Extension(peer): Extension<Peer>, 
     }
     let s = st.store.lock().await;
     let ip = st.lan_ips.first().map(|i| i.to_string()).unwrap_or_else(|| "YOUR-PC-IP".into());
-    let cert_url = format!("http://{ip}:{HTTP_PORT}/ca.crt");
+    let cert_url = format!("http://{ip}:{HTTP_PORT}/phone-setup");
     let app_url = format!("https://{MDNS_HOST}:{HTTPS_PORT}/");
     let ip_url = format!("https://{ip}:{HTTPS_PORT}/");
     let all_ips = st.lan_ips.iter().map(|i| i.to_string()).collect::<Vec<_>>().join(", ");

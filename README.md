@@ -65,10 +65,14 @@ entered. Until then the app shows a notice. Add `tables_2027()` and rebuild.
 1. **On the PC:** run `revenue-estimator.exe`. When Windows Firewall asks, allow it on Private
    networks. It opens the desktop view in your browser.
 2. Open **http://localhost:8080/setup** and follow the three steps:
-   1. Scan QR 1 with the iPhone camera, install the certificate profile, then turn it on under
-      *Settings › General › About › Certificate Trust Settings*.
-   2. Scan QR 2. It opens the app in Safari. Tap *Share › Add to Home Screen*.
-   3. Open the Home Screen app, go to Settings, and enter the pairing code.
+   1. Scan QR 1 with the iPhone camera. It opens a short page with steps for your browser
+      (Safari or Chrome). Install the certificate profile, then turn it on under
+      *Settings › General › About › Certificate Trust Settings*. In Chrome the file goes to the
+      Files app first: open it there to get the profile. If no profile appears, do just this step
+      in Safari.
+   2. Scan QR 2. It opens the app in your browser. Tap *Share › Add to Home Screen*. In Chrome
+      the Share button is at the right of the address bar (iOS 16.4+).
+   3. Open the **Earnings** icon on your Home Screen, go to Settings, and enter the pairing code.
 3. Add the shifts you've worked since your last paystub (Shifts tab), so the current pay period
    is complete.
 

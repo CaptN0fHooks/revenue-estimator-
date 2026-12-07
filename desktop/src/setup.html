@@ -8,23 +8,27 @@ h1{font-size:24px;margin:0 0 4px} .sub{color:#57606a;margin:0 0 24px}
 .step svg{flex:none;width:200px;height:200px} .n{font-weight:700;color:#0a7d55}
 code{background:#eef1f4;padding:2px 6px;border-radius:6px;font-size:14px;word-break:break-all}
 .code{font:700 34px/1 ui-monospace,Consolas,monospace;letter-spacing:4px;background:#eaf7f1;color:#0a5c40;padding:12px 16px;border-radius:10px;display:inline-block}
-ol{margin:6px 0 0;padding-left:20px} a{color:#0a64c2} button{font:inherit;padding:6px 12px;border-radius:8px;border:1px solid #d0d7de;background:#fff;cursor:pointer}
+ol{margin:6px 0 0;padding-left:20px} ul.b{margin:4px 0;padding-left:18px;color:#3d4750;font-size:15px} a{color:#0a64c2} button{font:inherit;padding:6px 12px;border-radius:8px;border:1px solid #d0d7de;background:#fff;cursor:pointer}
 </style></head><body>
 <h1>Pair your iPhone</h1>
 <p class="sub">You only do this once. Your phone and this PC must be on the same Wi-Fi. <a href="/">Back to the desktop app</a></p>
 
 <div class="step">{{CERT_QR}}<div><div class="n">Step 1: Trust this PC (one time)</div>
-<ol><li>Scan this QR code with the iPhone <b>Camera</b> and tap the link. It opens <code>{{CERT_URL}}</code>.</li>
-<li>Tap <b>Allow</b> to download the profile.</li>
+<ol><li>Scan this QR code with the iPhone <b>Camera</b> and tap the link. It opens a short setup page in your default browser (<code>{{CERT_URL}}</code>) with the steps for <b>Safari</b> or <b>Chrome</b>.</li>
+<li>Tap <b>Download the certificate</b>.
+  <ul class="b"><li><b>Safari:</b> tap <b>Allow</b>.</li>
+  <li><b>Chrome:</b> tap <b>Download</b>, then save it to <b>Files › Downloads</b>. Open the <b>Files</b> app and tap <b>RevenueEstimatorHome.crt</b>. If no profile appears, do just this step in Safari.</li></ul></li>
 <li>Open <b>Settings</b>, tap <b>Profile Downloaded</b> near the top, then <b>Install</b>.</li>
 <li>Go to <b>Settings › General › About › Certificate Trust Settings</b> and turn on <b>Revenue Estimator Home CA</b>.</li></ol>
 <p style="color:#57606a;font-size:14px">This certificate was created on this PC and works only for this app. It lets your phone talk to the PC over an encrypted connection.</p></div></div>
 
 <div class="step">{{APP_QR}}<div><div class="n">Step 2: Open the app and add it to your Home Screen</div>
-<ol><li>Scan this QR code. It opens <code>{{APP_URL}}</code> in Safari.<br>
+<ol><li>Scan this QR code. It opens <code>{{APP_URL}}</code> in your browser.<br>
 <span style="color:#57606a;font-size:14px">If it won't load, try <code>{{IP_URL}}</code> instead. Your PC's addresses: {{IPS}}.</span></li>
-<li>Tap <b>Share</b> (the square with an arrow), then <b>Add to Home Screen</b>.</li>
-<li>Open <b>Revenue Estimator</b> from your Home Screen. That's the app you'll use from now on.</li></ol></div></div>
+<li>Add it to your Home Screen:
+  <ul class="b"><li><b>Safari:</b> tap <b>Share</b> (the square with an arrow), then <b>Add to Home Screen</b>.</li>
+  <li><b>Chrome:</b> tap <b>Share</b> (the square with an arrow, at the right of the address bar), then <b>Add to Home Screen</b>. This needs iOS 16.4 or newer.</li></ul></li>
+<li>Open the <b>Earnings</b> icon from your Home Screen. That's the app you'll use from now on. It opens full screen, outside the browser, and works offline.</li></ol></div></div>
 
 <div class="step"><div><div class="n">Step 3: Enter your pairing code in the app (Settings tab)</div>
 <p><span class="code">{{CODE}}</span></p>

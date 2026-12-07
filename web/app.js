@@ -317,6 +317,22 @@ async function sync() {
   } finally { clearTimeout(to); }
 }
 
+// ------------------------------------------------------------ install hint
+// Shown only on iPhone when the app is open in a browser tab, not from the Home Screen.
+function installHint() {
+  const ua = navigator.userAgent;
+  const ios = /iPhone|iPad|iPod/.test(ua);
+  const standalone = navigator.standalone || matchMedia('(display-mode: standalone)').matches;
+  if (!ios || standalone || IS_DESKTOP || LS.get('hide_install_hint', false)) return;
+  const chrome = /CriOS/.test(ua);
+  const how = chrome
+    ? 'In Chrome, tap <b>Share</b> (square with arrow, right side of the address bar) › <b>Add to Home Screen</b>.'
+    : 'Tap <b>Share</b> (square with arrow) › <b>Add to Home Screen</b>.';
+  $('#installHint').innerHTML = `<div class="notice">Add this to your Home Screen. It opens full screen, works offline at work, and iOS is less likely to clear its saved data. ${how}
+    <div class="btnrow"><button class="small" id="hideHint">Got it</button></div></div>`;
+  $('#hideHint').onclick = () => { LS.set('hide_install_hint', true); $('#installHint').innerHTML = ''; };
+}
+
 // ------------------------------------------------------------ boot
 async function boot() {
   await init();
@@ -338,6 +354,7 @@ async function boot() {
   $('#saveCode').onclick = () => { LS.set('code', $('#code').value.trim().toUpperCase()); sync(); };
   $('#syncBtn').onclick = sync;
 
+  installHint();
   render();
   sync();
   // live ticker: every second while clocked in, otherwise every 30 s
