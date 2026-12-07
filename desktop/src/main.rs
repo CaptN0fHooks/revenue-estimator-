@@ -9,7 +9,7 @@
 
 use axum::{
     body::Body,
-    extract::{Extension, Path, State},
+    extract::{DefaultBodyLimit, Extension, Path, Query, State},
     http::{header, HeaderMap, StatusCode, Uri},
     response::{Html, IntoResponse, Redirect, Response},
     routing::{get, post},
@@ -48,6 +48,7 @@ struct Store {
 struct AppState {
     store: Mutex<Store>,
     path: PathBuf,
+    photos_dir: PathBuf,
     ca_der: Vec<u8>,
     lan_ips: Vec<IpAddr>,
 }
@@ -275,6 +276,109 @@ async fn export_csv(State(st): State<Shared>, Extension(peer): Extension<Peer>, 
         .into_response()
 }
 
+// ------------------------------------------------------------------ slip photos
+// Saved as photos/<date>_<kind>_<id>.jpg so they're easy to browse by date in Explorer.
+
+fn safe_id(id: &str) -> bool {
+    !id.is_empty() && id.len() <= 64 && id.chars().all(|c| c.is_ascii_alphanumeric() || c == '-')
+}
+
+fn find_photo(dir: &PathBuf, id: &str) -> Option<PathBuf> {
+    let suffix = format!("_{id}.jpg");
+    std::fs::read_dir(dir).ok()?.flatten().map(|e| e.path()).find(|p| {
+        p.file_name().and_then(|n| n.to_str()).map(|n| n.ends_with(&suffix)).unwrap_or(false)
+    })
+}
+
+fn photo_ids(dir: &PathBuf) -> Vec<String> {
+    std::fs::read_dir(dir)
+        .map(|rd| {
+            rd.flatten()
+                .filter_map(|e| e.file_name().to_str().map(String::from))
+                .filter_map(|n| n.strip_suffix(".jpg").and_then(|b| b.rsplit('_').next()).map(String::from))
+                .collect()
+        })
+        .unwrap_or_default()
+}
+
+#[derive(Deserialize)]
+struct PhotoMeta {
+    date: String,
+    kind: String,
+}
+
+async fn photo_list(State(st): State<Shared>, Extension(peer): Extension<Peer>, headers: HeaderMap) -> Response {
+    let s = st.store.lock().await;
+    if !authorized(&peer, &headers, &s) {
+        return StatusCode::UNAUTHORIZED.into_response();
+    }
+    Json(photo_ids(&st.photos_dir)).into_response()
+}
+
+async fn photo_put(
+    State(st): State<Shared>,
+    Extension(peer): Extension<Peer>,
+    headers: HeaderMap,
+    Path(id): Path<String>,
+    Query(meta): Query<PhotoMeta>,
+    body: axum::body::Bytes,
+) -> Response {
+    {
+        let s = st.store.lock().await;
+        if !authorized(&peer, &headers, &s) {
+            return StatusCode::UNAUTHORIZED.into_response();
+        }
+    }
+    let date_ok = meta.date.len() == 10
+        && meta.date.chars().enumerate().all(|(i, c)| if i == 4 || i == 7 { c == '-' } else { c.is_ascii_digit() });
+    let kind_ok = matches!(meta.kind.as_str(), "checkout" | "clockout");
+    // JPEG files start with FF D8 FF
+    if !safe_id(&id) || !date_ok || !kind_ok || body.len() < 3 || body[..3] != [0xFF, 0xD8, 0xFF] {
+        return (StatusCode::BAD_REQUEST, "bad photo").into_response();
+    }
+    if find_photo(&st.photos_dir, &id).is_none() {
+        let path = st.photos_dir.join(format!("{}_{}_{}.jpg", meta.date, meta.kind, id));
+        let tmp = path.with_extension("part");
+        if std::fs::write(&tmp, &body).and_then(|_| std::fs::rename(&tmp, &path)).is_err() {
+            return StatusCode::INTERNAL_SERVER_ERROR.into_response();
+        }
+        if !peer.local() {
+            println!("  received {} slip photo for {} ({} KB)", if meta.kind == "checkout" { "checkout" } else { "clock-out" }, meta.date, body.len() / 1024);
+        }
+    }
+    StatusCode::NO_CONTENT.into_response()
+}
+
+async fn photo_get(
+    State(st): State<Shared>,
+    Extension(peer): Extension<Peer>,
+    headers: HeaderMap,
+    Path(id): Path<String>,
+) -> Response {
+    {
+        let s = st.store.lock().await;
+        if !authorized(&peer, &headers, &s) {
+            return StatusCode::UNAUTHORIZED.into_response();
+        }
+    }
+    if !safe_id(&id) {
+        return StatusCode::BAD_REQUEST.into_response();
+    }
+    match find_photo(&st.photos_dir, &id).and_then(|p| std::fs::read(p).ok()) {
+        Some(bytes) => ([(header::CONTENT_TYPE, "image/jpeg"), (header::CACHE_CONTROL, "private, max-age=31536000")], bytes).into_response(),
+        None => StatusCode::NOT_FOUND.into_response(),
+    }
+}
+
+/// Desktop only: open the photos folder in File Explorer.
+async fn open_photos_folder(State(st): State<Shared>, Extension(peer): Extension<Peer>, headers: HeaderMap) -> StatusCode {
+    if !peer.local() || !local_host_header(&headers) {
+        return StatusCode::FORBIDDEN;
+    }
+    open::that(&st.photos_dir).ok();
+    StatusCode::NO_CONTENT
+}
+
 async fn ca_cert(State(st): State<Shared>) -> Response {
     (
         [
@@ -438,9 +542,12 @@ async fn main() {
         .expect("tls config");
     let acceptor = tokio_rustls::TlsAcceptor::from(Arc::new(tls_cfg));
 
+    let photos_dir = dir.join("photos");
+    std::fs::create_dir_all(&photos_dir).ok();
     let state: Shared = Arc::new(AppState {
         store: Mutex::new(store),
         path: path.clone(),
+        photos_dir: photos_dir.clone(),
         ca_der: ca.der().to_vec(),
         lan_ips: ips.clone(),
     });
@@ -448,6 +555,9 @@ async fn main() {
     let app = Router::new()
         .route("/api/sync", post(api_sync))
         .route("/api/check", get(api_check))
+        .route("/api/photos", get(photo_list))
+        .route("/api/photos/{id}", get(photo_get).put(photo_put).layer(DefaultBodyLimit::max(12 * 1024 * 1024)))
+        .route("/api/open-photos", post(open_photos_folder))
         .route("/export.csv", get(export_csv))
         .route("/ca.crt", get(ca_cert))
         .route("/setup", get(setup_page))
@@ -479,6 +589,7 @@ async fn main() {
         println!("              https://{ip}:{HTTPS_PORT}/  (fallback)");
     }
     println!("  Pair phone: http://localhost:{HTTP_PORT}/setup");
+    println!("  Slip photos: {}", photos_dir.display());
     println!("Leave this window open while you want the phone to sync. Ctrl+C to quit.");
 
     if std::env::var("REVEST_NO_BROWSER").is_err() {

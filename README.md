@@ -48,6 +48,12 @@ California W/H (S/0) and CA SDI. See `cargo test -p wage_core` (`paystub_*` test
 | Local | Huntington Beach and Orange County have no local income tax and no local minimum wage. The state minimum ($16.90 in 2026, $17.40 in 2027) is checked. |
 | Federal 2025–2028 deductions | Shows the "qualified overtime" amount (half-time premium on hours over 40/week; California daily OT doesn't count). It's a filing-time deduction and doesn't change withholding. |
 
+**Slip photos:** attach a photo of your checkout slip and clock-out slip to each shift, from the
+Today screen after you clock out, or from any shift in the Shifts tab. Use the camera or your photo
+library. Photos are shrunk to about 300 KB, kept on the phone so they work offline, and copied to
+the PC on sync as `%APPDATA%\RevenueEstimator\photos\<date>_<checkout|clockout>_<id>.jpg`.
+Removing a photo in the app leaves the PC's copy alone.
+
 Not automatic: reporting-time pay, split-shift premium and missed rest breaks. Add any of these
 as premium hours on the shift.
 

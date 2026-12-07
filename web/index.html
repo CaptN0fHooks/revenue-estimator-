@@ -39,6 +39,7 @@
 
     <div class="actions" id="actions"></div>
     <div id="todayFlags"></div>
+    <div id="slips"></div>
 
     <div class="grid" id="summaries"></div>
 
@@ -66,7 +67,7 @@
       <label>Pairing code <input id="code" autocapitalize="characters" autocomplete="off" placeholder="from your PC's setup page"></label>
       <div class="btnrow"><button class="primary small" id="saveCode">Save &amp; sync</button></div>
       <p class="muted" id="syncDetail"></p>
-      <p class="muted desktop-only">On this PC: <a href="/setup">Pair your iPhone</a> · <a href="/export.csv">Export all days to Excel (CSV)</a></p>
+      <p class="muted desktop-only">On this PC: <a href="/setup">Pair your iPhone</a> · <a href="/export.csv">Export all days to Excel (CSV)</a> · <a href="#" id="openPhotos">Open slip photos folder</a></p>
     </div>
 
     <h2>Pay</h2>
@@ -101,6 +102,7 @@
       <p><b>Withholding:</b> federal (IRS Pub 15-T, Single), California (EDD DE 44, S/0), Social Security 6.2% up to $184,500, Medicare 1.45%, CA SDI 1.3% (2026). There is no Huntington Beach or Orange County income tax and no local minimum wage.</p>
       <p><b>Tips:</b> cash tips you declare are taxed through payroll and taken out of your check, because you already have them. "Take-home" counts check + tips.</p>
       <p><b>Federal "no tax on tips / overtime" (2025–2028):</b> these lower your federal income tax when you file. They don't change withholding, Social Security, Medicare or California tax. Only the half-time premium for hours over 40 in a week counts (not California daily OT). The app shows these amounts for reference only.</p>
+      <p><b>Slip photos:</b> attach your checkout slip and clock-out slip to each shift. Photos are shrunk to save space, kept on this phone, and copied to your PC when it syncs (in the RevenueEstimator\photos folder, named by date). Removing a photo here leaves the PC's copy alone.</p>
       <p><b>Not automatic:</b> reporting-time pay (sent home early), split-shift premium, and missed rest breaks. Add any premium hours you were paid on the shift.</p>
     </div>
   </section>
@@ -120,6 +122,12 @@
     <label>Clock out <input type="datetime-local" name="clock_out" step="60"></label>
     <div id="dlgBreaks"></div>
     <button type="button" class="small" id="dlgAddBreak">+ Meal break</button>
+    <div class="phead">Slip photos</div>
+    <div class="thumbs" id="dlgPhotos"></div>
+    <div class="btnrow" style="margin-top:6px">
+      <button type="button" class="small" data-addphoto="checkout">📷 Checkout slip</button>
+      <button type="button" class="small" data-addphoto="clockout">📷 Clock-out slip</button>
+    </div>
     <label>Declared cash tips ($) <input type="number" name="tips" step="0.01" inputmode="decimal"></label>
     <label>Meal/rest premium hours paid <input type="number" name="premium_hours" step="1" inputmode="numeric"></label>
     <label>Note <input name="note"></label>
@@ -139,6 +147,13 @@
     <div class="btnrow"><span style="flex:1"></span><button value="skip" class="small">No tips</button><button value="ok" class="primary small">Save</button></div>
   </form>
 </dialog>
+
+<dialog id="viewer" class="viewer">
+  <div class="toolbar"><b id="viewerTitle">Photo</b><button class="small" onclick="this.closest('dialog').close()">Close</button></div>
+  <img id="viewerImg" alt="Slip photo">
+  <div class="btnrow"><button type="button" class="danger small" id="viewerDelete">Remove photo</button></div>
+</dialog>
+<input type="file" id="photoInput" accept="image/*" hidden>
 
 <script type="module" src="/app.js"></script>
 </body>

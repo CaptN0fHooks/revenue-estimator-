@@ -30,6 +30,18 @@ pub struct Break {
     pub end: Option<NaiveDateTime>,
 }
 
+/// A photo attached to a shift (e.g. the checkout slip or clock-out slip).
+/// Only this record is synced with the shift; the image itself is stored on
+/// the phone and uploaded to the PC separately.
+#[derive(Debug, Clone, Serialize, Deserialize, PartialEq)]
+pub struct Photo {
+    pub id: String,
+    /// "checkout" (checkout slip) or "clockout" (clock-out slip)
+    pub kind: String,
+    #[serde(default)]
+    pub added_at: i64,
+}
+
 #[derive(Debug, Clone, Serialize, Deserialize)]
 pub struct Shift {
     pub id: String,
@@ -47,6 +59,9 @@ pub struct Shift {
     pub premium_hours: f64,
     #[serde(default)]
     pub note: String,
+    /// Photos of the day's slips.
+    #[serde(default)]
+    pub photos: Vec<Photo>,
     /// Milliseconds since epoch, used by sync (last write wins).
     #[serde(default)]
     pub updated_at: i64,
@@ -601,6 +616,7 @@ mod tests {
             tips: 0.0,
             premium_hours: 0.0,
             note: String::new(),
+            photos: vec![],
             updated_at: 1,
             deleted: false,
         }
@@ -749,5 +765,19 @@ mod tests {
         let m = merge(&[a], &[b]);
         assert_eq!(m.len(), 1);
         assert_eq!(m[0].tips, 9.0);
+    }
+
+    #[test]
+    fn photos_survive_sync_and_json() {
+        let mut a = shift("x", "2026-12-01 09:00", "2026-12-01 10:00", None);
+        a.photos.push(Photo { id: "p1".into(), kind: "checkout".into(), added_at: 2 });
+        a.updated_at = 9;
+        let old = shift("x", "2026-12-01 09:00", "2026-12-01 10:00", None);
+        let m = merge(&[old], &[a.clone()]);
+        assert_eq!(m[0].photos, a.photos);
+        // Shifts saved before photos existed still load
+        let legacy = r#"[{"id":"y","clock_in":"2026-12-01T09:00:00","clock_out":null}]"#;
+        let v: Vec<Shift> = serde_json::from_str(legacy).unwrap();
+        assert!(v[0].photos.is_empty());
     }
 }

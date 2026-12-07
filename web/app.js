@@ -81,10 +81,147 @@ function clockOut() {
   d.showModal();
 }
 
+
+// ------------------------------------------------------------ slip photos
+// Images live in the phone's IndexedDB (too big for localStorage). The shift only
+// carries {id, kind, added_at}; the image is uploaded to the PC on sync.
+const KIND = { checkout: 'Checkout slip', clockout: 'Clock-out slip' };
+let dbP = null;
+function db() {
+  return dbP ||= new Promise((ok, bad) => {
+    const r = indexedDB.open('revenue-estimator', 1);
+    r.onupgradeneeded = () => r.result.createObjectStore('photos', { keyPath: 'id' });
+    r.onsuccess = () => ok(r.result); r.onerror = () => bad(r.error);
+  });
+}
+async function idb(mode, fn) {
+  const d = await db();
+  return new Promise((ok, bad) => {
+    const tx = d.transaction('photos', mode); const req = fn(tx.objectStore('photos'));
+    tx.oncomplete = () => ok(req && req.result); tx.onerror = () => bad(tx.error);
+  });
+}
+const photoGet = id => idb('readonly', st => st.get(id));
+const photoPut = rec => idb('readwrite', st => st.put(rec));
+const photoDel = id => idb('readwrite', st => st.delete(id));
+
+// Shrink to ~1800 px on the long side as JPEG: slips stay readable at ~200-400 KB.
+function compressImage(file) {
+  return new Promise((ok, bad) => {
+    const url = URL.createObjectURL(file); const img = new Image();
+    img.onload = () => {
+      const scale = Math.min(1, 1800 / Math.max(img.naturalWidth, img.naturalHeight));
+      const c = document.createElement('canvas');
+      c.width = Math.round(img.naturalWidth * scale); c.height = Math.round(img.naturalHeight * scale);
+      c.getContext('2d').drawImage(img, 0, 0, c.width, c.height);
+      URL.revokeObjectURL(url);
+      c.toBlob(b => b ? ok(b) : bad(new Error('Could not read that photo')), 'image/jpeg', 0.72);
+    };
+    img.onerror = () => { URL.revokeObjectURL(url); bad(new Error('Could not read that photo')); };
+    img.src = url;
+  });
+}
+
+function pickPhoto() {
+  return new Promise(ok => {
+    const inp = $('#photoInput'); inp.value = '';
+    inp.onchange = () => ok(inp.files[0] || null);
+    inp.click();
+  });
+}
+
+// Take/choose a photo and attach it to shift `s` (mutates s.photos). Returns true if added.
+async function attachPhoto(s, kind) {
+  const file = await pickPhoto(); if (!file) return false;
+  try {
+    const blob = await compressImage(file);
+    const id = uuid();
+    await photoPut({ id, blob, uploaded: false });
+    (s.photos ||= []).push({ id, kind, added_at: Date.now() });
+    return true;
+  } catch (e) { alert(e.message || e); return false; }
+}
+
+const urlCache = new Map();
+async function photoURL(id) {
+  if (urlCache.has(id)) return urlCache.get(id);
+  let rec = await photoGet(id).catch(() => null);
+  if (!rec) { // taken on the other device: fetch from the PC and keep a copy
+    try {
+      const r = await fetch('/api/photos/' + id, { headers: { 'x-pair-code': LS.get('code', '') } });
+      if (!r.ok) return null;
+      rec = { id, blob: await r.blob(), uploaded: true };
+      await photoPut(rec).catch(() => {});
+    } catch { return null; }
+  }
+  const u = URL.createObjectURL(rec.blob); urlCache.set(id, u); return u;
+}
+
+// After a sync: send the PC any photos it doesn't have yet.
+async function uploadPhotos() {
+  const code = LS.get('code', '');
+  const r = await fetch('/api/photos', { headers: { 'x-pair-code': code }, cache: 'no-store' });
+  if (!r.ok) return 0;
+  const have = new Set(await r.json());
+  let sent = 0;
+  for (const s of shifts.filter(x => !x.deleted)) {
+    for (const p of s.photos || []) {
+      if (have.has(p.id)) continue;
+      const rec = await photoGet(p.id).catch(() => null);
+      if (!rec) continue;
+      const q = `?date=${s.clock_in.slice(0, 10)}&kind=${p.kind}`;
+      const up = await fetch('/api/photos/' + p.id + q, { method: 'PUT', headers: { 'x-pair-code': code, 'content-type': 'image/jpeg' }, body: rec.blob });
+      if (up.ok) { rec.uploaded = true; await photoPut(rec); sent++; }
+    }
+  }
+  return sent;
+}
+
+function thumbs(s, opts = {}) {
+  return (s.photos || []).map(p => `<button type="button" class="thumb" data-photo="${p.id}" data-shift="${s.id}">
+    <img alt="${KIND[p.kind] || 'Photo'}" data-src="${p.id}"><span>${KIND[p.kind] || 'Photo'}</span></button>`).join('');
+}
+async function fillThumbs(root) {
+  for (const img of root.querySelectorAll('img[data-src]')) {
+    const u = await photoURL(img.dataset.src);
+    if (u) img.src = u; else img.closest('.thumb')?.classList.add('missing');
+  }
+}
+
+function viewPhoto(shiftId, photoId, onDelete) {
+  const s = shifts.find(x => x.id === shiftId); const p = s && (s.photos || []).find(x => x.id === photoId);
+  const v = $('#viewer'); const kind = p ? KIND[p.kind] : 'Photo';
+  $('#viewerTitle').textContent = `${kind}${s ? ' · ' + fmtDate(s.clock_in.slice(0, 10)) : ''}`;
+  $('#viewerImg').removeAttribute('src');
+  photoURL(photoId).then(u => { if (u) $('#viewerImg').src = u; else $('#viewerTitle').textContent += ' (not on this device yet: sync first)'; });
+  $('#viewerDelete').onclick = async () => {
+    if (!confirm(`Remove this ${kind.toLowerCase()} photo from the shift?`)) return;
+    if (onDelete) onDelete(photoId);
+    else if (s) { s.photos = s.photos.filter(x => x.id !== photoId); touch(s); changed(); }
+    v.close();
+  };
+  v.showModal();
+}
+
+// "Today's slips": quick add for the most recent shift today.
+function renderSlips() {
+  const today = localISO().slice(0, 10);
+  const s = shifts.filter(x => !x.deleted && x.clock_in.startsWith(today)).sort((a, b) => a.clock_in < b.clock_in ? 1 : -1)[0];
+  const box = $('#slips');
+  if (!s) { box.innerHTML = ''; return; }
+  const has = k => (s.photos || []).some(p => p.kind === k);
+  box.innerHTML = `<div class="card"><div class="toolbar"><b>Today's slips</b><span class="muted">${(s.photos || []).length} photo${(s.photos || []).length === 1 ? '' : 's'}</span></div>
+    <div class="thumbs">${thumbs(s)}
+      ${has('checkout') ? '' : `<button type="button" class="thumb add" data-add="checkout" data-shift="${s.id}">📷<span>Add checkout slip</span></button>`}
+      ${has('clockout') ? '' : `<button type="button" class="thumb add" data-add="clockout" data-shift="${s.id}">📷<span>Add clock-out slip</span></button>`}
+    </div></div>`;
+  fillThumbs(box);
+}
+
 // ------------------------------------------------------------ render
 function render() {
   recompute(); if (!report) return;
-  renderToday(); renderShifts(); renderPay(); renderSync();
+  renderToday(); renderSlips(); renderShifts(); renderPay(); renderSync();
 }
 
 function sumCard(sm, extra = '') {
@@ -164,7 +301,7 @@ function renderShifts() {
       byDay[d].sort((a, b) => a.clock_in < b.clock_in ? -1 : 1).map(s => {
         const brk = s.breaks.length ? ` · ${s.breaks.length} meal` : '';
         return `<button class="card shift" data-edit="${s.id}"><span><span class="t">${fmtTime(s.clock_in)} – ${s.clock_out ? fmtTime(s.clock_out) : 'now'}</span>
-          <div class="m">${info ? hm(info.money.hours) + ' h' : ''}${brk}${s.tips ? ' · ' + money(s.tips) + ' tips' : ''}${s.premium_hours ? ' · ' + s.premium_hours + ' premium h' : ''}${s.note ? ' · ' + esc(s.note) : ''}</div></span><span>›</span></button>`;
+          <div class="m">${info ? hm(info.money.hours) + ' h' : ''}${brk}${s.tips ? ' · ' + money(s.tips) + ' tips' : ''}${s.premium_hours ? ' · ' + s.premium_hours + ' premium h' : ''}${s.note ? ' · ' + esc(s.note) : ''}${(s.photos || []).length ? ' · 📷 ' + s.photos.length : ''}</div></span><span>›</span></button>`;
       }).join('') + (info && info.flags.length ? info.flags.map(f => `<div class="flag">${esc(f)}</div>`).join('') : '');
   }).join('') : `<p class="muted">No shifts yet. Clock in on the Today tab, or add past shifts here. Tip: add your shifts since your last paystub (${settings.baseline ? fmtDate(settings.baseline.as_of) : ''}) so the pay period total is right.</p>`;
 }
@@ -224,6 +361,27 @@ function editShift(id) {
   $('#dlgAddBreak').onclick = () => {
     const base = fromInput(f.clock_in.value) || localISO();
     box.appendChild(breakRow({ start: base.slice(0, 11) + '12:00:00', end: base.slice(0, 11) + '12:30:00' }));
+  };
+  if (!s.photos) s.photos = [];
+  const drawPhotos = () => { const g = $('#dlgPhotos'); g.innerHTML = thumbs(s); fillThumbs(g); };
+  drawPhotos();
+  // Photos are saved right away for existing shifts (even if you then tap Cancel).
+  const commitPhotos = () => { if (existing) { existing.photos = structuredClone(s.photos); touch(existing); changed(); } };
+  document.querySelectorAll('#dlg [data-addphoto]').forEach(b => b.onclick = async () => {
+    if (await attachPhoto(s, b.dataset.addphoto)) { drawPhotos(); commitPhotos(); }
+  });
+  $('#dlgPhotos').onclick = e => {
+    const t = e.target.closest('[data-photo]'); if (!t) return;
+    const pid = t.dataset.photo;
+    const kind = KIND[(s.photos.find(p => p.id === pid) || {}).kind] || 'Photo';
+    // viewer for an unsaved/edited copy: remove from the dialog copy
+    $('#viewerTitle').textContent = kind; $('#viewerImg').removeAttribute('src');
+    photoURL(pid).then(u => u && ($('#viewerImg').src = u));
+    $('#viewerDelete').onclick = () => {
+      if (!confirm(`Remove this ${kind.toLowerCase()} photo?`)) return;
+      s.photos = s.photos.filter(p => p.id !== pid); drawPhotos(); commitPhotos(); $('#viewer').close();
+    };
+    $('#viewer').showModal();
   };
   $('#dlgDelete').style.display = existing ? '' : 'none';
   $('#dlgDelete').onclick = () => {
@@ -308,7 +466,9 @@ async function sync() {
     saveShifts();
     LS.set('last_sync', Date.now());
     const t = new Date().toLocaleTimeString([], { hour: 'numeric', minute: '2-digit' });
-    syncState = { cls: 'ok', text: IS_DESKTOP ? 'Saved on PC' : 'Synced ' + t, detail: `Last synced with your PC at ${t}. ${shifts.filter(s => !s.deleted).length} shifts stored on both devices.` };
+    let sent = 0; try { sent = await uploadPhotos(); } catch (e) { console.warn('photo upload', e); }
+    const nPhotos = shifts.filter(s => !s.deleted).reduce((a, s) => a + (s.photos || []).length, 0);
+    syncState = { cls: 'ok', text: IS_DESKTOP ? 'Saved on PC' : 'Synced ' + t, detail: `Last synced with your PC at ${t}. ${shifts.filter(s => !s.deleted).length} shifts and ${nPhotos} slip photo${nPhotos === 1 ? '' : 's'} stored on both devices.${sent ? ` Sent ${sent} new photo${sent === 1 ? '' : 's'}.` : ''}` };
     render();
   } catch (e) {
     const last = LS.get('last_sync', 0);
@@ -350,6 +510,14 @@ async function boot() {
   };
   $('#shiftList').onclick = e => { const id = e.target.closest('[data-edit]')?.dataset.edit; if (id) editShift(id); };
   $('#addShift').onclick = () => editShift(null);
+  $('#slips').onclick = async e => {
+    const add = e.target.closest('[data-add]'), view = e.target.closest('[data-photo]');
+    if (add) {
+      const sh = shifts.find(x => x.id === add.dataset.shift);
+      if (sh && await attachPhoto(sh, add.dataset.add)) { touch(sh); changed(); }
+    } else if (view) viewPhoto(view.dataset.shift, view.dataset.photo);
+  };
+  $('#openPhotos').onclick = e => { e.preventDefault(); fetch('/api/open-photos', { method: 'POST' }); };
   $('#settingsForm').onsubmit = readSettings;
   $('#saveCode').onclick = () => { LS.set('code', $('#code').value.trim().toUpperCase()); sync(); };
   $('#syncBtn').onclick = sync;
