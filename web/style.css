@@ -83,3 +83,29 @@ dialog.viewer { width: min(96vw, 820px); max-height: 94vh; }
 .viewer img { display: block; width: 100%; max-height: 74vh; object-fit: contain; margin-top: 8px; border-radius: 10px; background: var(--bg); }
 [hidden] { display: none !important; }
 .thumb img { object-position: top; }
+
+.badge { display: inline-block; margin-top: 6px; padding: 3px 10px; border-radius: 999px; font-size: 13px; font-weight: 600; background: var(--bg); }
+.badge.ok { background: var(--green-soft); color: var(--green); }
+.badge.warn { background: var(--amber-soft); color: var(--amber); }
+.badge.issue { background: #fde7e5; color: var(--red); }
+.badge.big { font-size: 15px; padding: 6px 12px; margin: 4px 0 8px; }
+.check { display: flex; gap: 10px; padding: 9px 0; border-bottom: 1px solid var(--line); }
+.check .ic { flex: none; width: 24px; height: 24px; border-radius: 50%; display: grid; place-items: center; font-size: 13px; font-weight: 800; background: var(--bg); color: var(--muted); }
+.check.ok .ic { background: var(--green-soft); color: var(--green); }
+.check.warn .ic { background: var(--amber-soft); color: var(--amber); }
+.check.issue .ic { background: #fde7e5; color: var(--red); }
+.check .ct { font-weight: 600; font-size: 15px; }
+.check .area { color: var(--muted); font-weight: 500; font-size: 12px; text-transform: uppercase; letter-spacing: .3px; margin-right: 4px; }
+.check .cd { color: var(--muted); font-size: 14px; margin-top: 2px; }
+#stubDlg { width: min(96vw, 680px); }
+#stubFormDlg { width: min(96vw, 680px); }
+.earnrow { display: grid; grid-template-columns: 2fr 1fr 1fr 1.2fr 1.2fr auto; gap: 4px; margin: 4px 0; }
+.earnrow input { padding: 8px 6px; font-size: 15px; margin: 0; }
+.grid2 { display: grid; grid-template-columns: 1fr 1fr; gap: 0 10px; }
+.grid2 label { margin: 6px 0; }
+label.inline { display: flex; gap: 8px; align-items: center; }
+label.inline input { width: auto; margin: 0; }
+@media (prefers-color-scheme: dark) { .badge.issue, .check.issue .ic { background: #3a1714; } }
+.grid2 { grid-template-columns: minmax(0, 1fr) minmax(0, 1fr); }
+.earnrow { grid-template-columns: minmax(0, 2fr) minmax(0, 1fr) minmax(0, 1fr) minmax(0, 1.2fr) minmax(0, 1.2fr) auto; }
+#stubFormDlg input { min-width: 0; }

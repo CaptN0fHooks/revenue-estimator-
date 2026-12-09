@@ -1,8 +1,9 @@
 // Offline support: the app shell is cached so the app opens and works at work
 // with no connection to your PC. Data lives in the phone's storage, not here.
-const CACHE = 'revest-v3';
+const CACHE = 'revest-v4';
 const SHELL = ['/', '/index.html', '/app.js', '/style.css', '/manifest.webmanifest',
-  '/pkg/wage_wasm.js', '/pkg/wage_wasm_bg.wasm', '/apple-touch-icon.png', '/icon-192.png'];
+  '/pkg/wage_wasm.js', '/pkg/wage_wasm_bg.wasm', '/apple-touch-icon.png', '/icon-192.png',
+  '/vendor/pdfjs/pdf.min.js', '/vendor/pdfjs/pdf.worker.min.js'];
 
 self.addEventListener('install', e => {
   e.waitUntil(caches.open(CACHE).then(c => c.addAll(SHELL)).then(() => self.skipWaiting()));

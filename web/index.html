@@ -55,6 +55,14 @@
 
   <!-- PAYCHECKS -->
   <section id="tab-pay" class="tab">
+    <h2>Paystub review</h2>
+    <div class="card">
+      <p class="muted" style="margin-top:0">Upload a paystub for an expert check: math, withholding, California pay rules, overtime, sick leave, year-to-date totals, and the hours you logged. PDFs are read automatically. For a photo or any other file, you type in the numbers.</p>
+      <div class="btnrow"><button class="primary small" id="uploadStub">Upload paystub</button><span class="muted" id="stubStatus"></span></div>
+      <p class="muted desktop-only" style="margin-bottom:0"><a href="#" id="openStubs">Open paystubs folder</a></p>
+    </div>
+    <div id="stubList"></div>
+
     <h2>Paychecks (estimated)</h2>
     <p class="muted">Each check is computed the way your payroll does it: Single, CA S/0, biweekly. Hours are rounded to 2 decimals per period on the real stub, so expect differences of a few cents.</p>
     <div id="payList"></div>
@@ -103,6 +111,7 @@
       <p><b>Tips:</b> cash tips you declare are taxed through payroll and taken out of your check, because you already have them. "Take-home" counts check + tips.</p>
       <p><b>Federal "no tax on tips / overtime" (2025–2028):</b> these lower your federal income tax when you file. They don't change withholding, Social Security, Medicare or California tax. Only the half-time premium for hours over 40 in a week counts (not California daily OT). The app shows these amounts for reference only.</p>
       <p><b>Slip photos:</b> attach your checkout slip and clock-out slip to each shift. Photos are shrunk to save space, kept on this phone, and copied to your PC when it syncs (in the RevenueEstimator\photos folder, named by date). Removing a photo here leaves the PC's copy alone.</p>
+      <p><b>Paystub review:</b> upload PDFs (read automatically), photos or any file (you type in the values). It checks the math, recomputes every tax line, and checks California rules: wage statement items (Labor Code 226), payday within 7 days (204), overtime rate, minimum wage, sick leave accrual (246). It also checks that year-to-date totals carry forward from your previous stub and compares hours with your logged shifts. Files are copied to your PC's RevenueEstimator\paystubs folder.</p>
       <p><b>Not automatic:</b> reporting-time pay (sent home early), split-shift premium, and missed rest breaks. Add any premium hours you were paid on the shift.</p>
     </div>
   </section>
@@ -154,6 +163,37 @@
   <div class="btnrow"><button type="button" class="danger small" id="viewerDelete">Remove photo</button></div>
 </dialog>
 <input type="file" id="photoInput" accept="image/*" hidden>
+<input type="file" id="stubInput" hidden>
+
+<dialog id="stubDlg">
+  <div class="toolbar"><b id="stubTitle">Paystub</b><button class="small" onclick="this.closest('dialog').close()">Close</button></div>
+  <div id="stubBody"></div>
+  <div class="btnrow" style="flex-wrap:wrap">
+    <button type="button" class="small" id="stubView">View file</button>
+    <button type="button" class="small" id="stubEdit">Edit values</button>
+    <button type="button" class="small" id="stubBaseline">Use for year-to-date</button>
+    <span style="flex:1"></span>
+    <button type="button" class="small danger" id="stubDelete">Delete</button>
+  </div>
+</dialog>
+
+<dialog id="stubFormDlg">
+  <form method="dialog" id="stubForm">
+    <h3>Paystub values</h3>
+    <p class="muted">Copy these from your stub. Leave anything blank that isn't on it.</p>
+    <div class="phead">Earnings lines (label, rate, hours, this period, YTD)</div>
+    <div id="earnRows"></div>
+    <button type="button" class="small" id="addEarn">+ Earnings line</button>
+    <label class="inline"><input type="checkbox" name="tips_in_out"> Tips are marked "In/Out" (cash tips taken back out of net)</label>
+    <div class="grid2" id="stubFields"></div>
+    <div class="grid2">
+      <label>Other deductions this period <input name="deductions_total" type="number" step="0.01" inputmode="decimal"></label>
+      <label>Federal status (e.g. S) <input name="fed_status"></label>
+      <label>California status (e.g. S/0) <input name="ca_status"></label>
+    </div>
+    <div class="btnrow"><span style="flex:1"></span><button value="cancel" class="small" formnovalidate>Cancel</button><button value="save" class="primary small">Save &amp; review</button></div>
+  </form>
+</dialog>
 
 <script type="module" src="/app.js"></script>
 </body>

@@ -14,6 +14,7 @@
 //! * Per-paycheck withholding: federal, CA PIT, SS, Medicare, CA SDI (see `tax`)
 //! * Informational: federal 2025-2028 "no tax on tips / overtime" deduction amounts
 
+pub mod paystub;
 pub mod tax;
 
 use chrono::{Datelike, Duration, NaiveDate, NaiveDateTime};
@@ -587,6 +588,21 @@ pub fn merge(a: &[Shift], b: &[Shift]) -> Vec<Shift> {
     let mut v: Vec<Shift> = m.into_values().collect();
     v.sort_by_key(|s| s.clock_in);
     v
+}
+
+/// Read a paystub from its text rows (JSON array of strings).
+pub fn parse_paystub_json(lines: &str) -> Result<String, String> {
+    let l: Vec<String> = serde_json::from_str(lines).map_err(|e| format!("lines: {e}"))?;
+    serde_json::to_string(&paystub::parse_lines(&l)).map_err(|e| e.to_string())
+}
+
+/// Review a paystub against the law, the tax tables, your other stubs and your shifts.
+pub fn review_paystub_json(stub: &str, settings: &str, shifts: &str, records: &str) -> Result<String, String> {
+    let p: paystub::Paystub = serde_json::from_str(stub).map_err(|e| format!("stub: {e}"))?;
+    let s: Settings = serde_json::from_str(settings).map_err(|e| format!("settings: {e}"))?;
+    let sh: Vec<Shift> = serde_json::from_str(shifts).map_err(|e| format!("shifts: {e}"))?;
+    let r: Vec<paystub::PaystubRecord> = serde_json::from_str(records).map_err(|e| format!("records: {e}"))?;
+    serde_json::to_string(&paystub::review(&p, &s, &sh, &r)).map_err(|e| e.to_string())
 }
 
 /// JSON entry point used by the WebAssembly build.

@@ -21,6 +21,26 @@ pub fn merge(a: &str, b: &str) -> Result<String, JsValue> {
     Ok(serde_json_string(&wage_core::merge(&a, &b)))
 }
 
+/// Paystub text rows (JSON array of strings) -> Paystub JSON.
+#[wasm_bindgen]
+pub fn parse_paystub(lines: &str) -> Result<String, JsValue> {
+    wage_core::parse_paystub_json(lines).map_err(|e| JsValue::from_str(&e))
+}
+
+/// Expert review of one paystub -> Review JSON.
+#[wasm_bindgen]
+pub fn review_paystub(stub: &str, settings: &str, shifts: &str, records: &str) -> Result<String, JsValue> {
+    wage_core::review_paystub_json(stub, settings, shifts, records).map_err(|e| JsValue::from_str(&e))
+}
+
+/// Merge two JSON paystub-record lists (newest edit wins).
+#[wasm_bindgen]
+pub fn merge_paystubs(a: &str, b: &str) -> Result<String, JsValue> {
+    let a: Vec<wage_core::paystub::PaystubRecord> = from(a)?;
+    let b: Vec<wage_core::paystub::PaystubRecord> = from(b)?;
+    Ok(serde_json_string(&wage_core::paystub::merge_records(&a, &b)))
+}
+
 fn from<T: serde::de::DeserializeOwned>(s: &str) -> Result<T, JsValue> {
     wage_core_json::from_str(s).map_err(|e| JsValue::from_str(&e.to_string()))
 }

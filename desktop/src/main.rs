@@ -25,7 +25,7 @@ use std::{
     sync::Arc,
 };
 use tokio::{net::TcpListener, sync::Mutex};
-use wage_core::{merge, Settings, Shift};
+use wage_core::{merge, paystub::{merge_records, PaystubRecord}, Settings, Shift};
 
 const HTTP_PORT: u16 = 8080;
 const HTTPS_PORT: u16 = 8443;
@@ -43,12 +43,16 @@ struct Store {
     settings_updated_at: i64,
     shifts: Vec<Shift>,
     pairing_code: String,
+    /// Uploaded paystubs (values read from the PDF or typed in); files live in paystubs/
+    #[serde(default)]
+    paystubs: Vec<PaystubRecord>,
 }
 
 struct AppState {
     store: Mutex<Store>,
     path: PathBuf,
     photos_dir: PathBuf,
+    paystubs_dir: PathBuf,
     ca_der: Vec<u8>,
     lan_ips: Vec<IpAddr>,
 }
@@ -76,7 +80,7 @@ fn load_store(path: &PathBuf) -> Store {
         eprintln!("! store.json unreadable; kept a copy at {}", bad.display());
         std::fs::copy(path, bad).ok();
     }
-    Store { settings: Settings::default(), settings_updated_at: 0, shifts: vec![], pairing_code: new_code() }
+    Store { settings: Settings::default(), settings_updated_at: 0, shifts: vec![], pairing_code: new_code(), paystubs: vec![] }
 }
 
 fn save_store(path: &PathBuf, s: &Store) {
@@ -195,6 +199,8 @@ struct SyncIn {
     settings_updated_at: i64,
     #[serde(default)]
     shifts: Vec<Shift>,
+    #[serde(default)]
+    paystubs: Vec<PaystubRecord>,
 }
 
 #[derive(Serialize)]
@@ -202,6 +208,7 @@ struct SyncOut {
     settings: Settings,
     settings_updated_at: i64,
     shifts: Vec<Shift>,
+    paystubs: Vec<PaystubRecord>,
     server_time: i64,
 }
 
@@ -217,6 +224,7 @@ async fn api_sync(
     }
     let before = s.shifts.len();
     s.shifts = merge(&s.shifts, &inp.shifts);
+    s.paystubs = merge_records(&s.paystubs, &inp.paystubs);
     if let Some(cfg) = inp.settings {
         if inp.settings_updated_at > s.settings_updated_at {
             s.settings = cfg;
@@ -236,6 +244,7 @@ async fn api_sync(
         settings: s.settings.clone(),
         settings_updated_at: s.settings_updated_at,
         shifts: s.shifts.clone(),
+        paystubs: s.paystubs.clone(),
         server_time: chrono::Utc::now().timestamp_millis(),
     })
     .into_response()
@@ -283,28 +292,41 @@ fn safe_id(id: &str) -> bool {
     !id.is_empty() && id.len() <= 64 && id.chars().all(|c| c.is_ascii_alphanumeric() || c == '-')
 }
 
-fn find_photo(dir: &PathBuf, id: &str) -> Option<PathBuf> {
-    let suffix = format!("_{id}.jpg");
-    std::fs::read_dir(dir).ok()?.flatten().map(|e| e.path()).find(|p| {
-        p.file_name().and_then(|n| n.to_str()).map(|n| n.ends_with(&suffix)).unwrap_or(false)
+/// Files are named <date>_<kind>_<id>.<ext>; find one by id in any of the folders.
+fn find_photo(dirs: &[&PathBuf], id: &str) -> Option<PathBuf> {
+    let suffix = format!("_{id}");
+    dirs.iter().filter_map(|d| std::fs::read_dir(d).ok()).flat_map(|rd| rd.flatten()).map(|e| e.path()).find(|p| {
+        p.extension().map(|x| x != "part").unwrap_or(false)
+            && p.file_stem().and_then(|n| n.to_str()).map(|n| n.ends_with(&suffix)).unwrap_or(false)
     })
 }
 
-fn photo_ids(dir: &PathBuf) -> Vec<String> {
-    std::fs::read_dir(dir)
-        .map(|rd| {
-            rd.flatten()
-                .filter_map(|e| e.file_name().to_str().map(String::from))
-                .filter_map(|n| n.strip_suffix(".jpg").and_then(|b| b.rsplit('_').next()).map(String::from))
-                .collect()
-        })
-        .unwrap_or_default()
+fn photo_ids(dirs: &[&PathBuf]) -> Vec<String> {
+    dirs.iter()
+        .filter_map(|d| std::fs::read_dir(d).ok())
+        .flat_map(|rd| rd.flatten())
+        .filter(|e| e.path().extension().map(|x| x != "part").unwrap_or(false))
+        .filter_map(|e| e.path().file_stem().and_then(|n| n.to_str()).and_then(|b| b.rsplit('_').next()).map(String::from))
+        .collect()
+}
+
+/// Recognize the uploaded file from its first bytes.
+fn sniff(body: &[u8]) -> Option<&'static str> {
+    if body.starts_with(&[0xFF, 0xD8, 0xFF]) { Some("jpg") }
+    else if body.starts_with(b"%PDF") { Some("pdf") }
+    else if body.starts_with(&[0x89, b'P', b'N', b'G']) { Some("png") }
+    else if body.len() > 12 && &body[4..8] == b"ftyp" && (&body[8..12] == b"heic" || &body[8..12] == b"heix" || &body[8..12] == b"mif1") { Some("heic") }
+    else if body.starts_with(b"PK\x03\x04") { Some("zip") }
+    else { None }
 }
 
 #[derive(Deserialize)]
 struct PhotoMeta {
     date: String,
     kind: String,
+    /// For paystubs that aren't a recognized type: the file's extension (letters/digits only).
+    #[serde(default)]
+    ext: String,
 }
 
 async fn photo_list(State(st): State<Shared>, Extension(peer): Extension<Peer>, headers: HeaderMap) -> Response {
@@ -312,7 +334,7 @@ async fn photo_list(State(st): State<Shared>, Extension(peer): Extension<Peer>, 
     if !authorized(&peer, &headers, &s) {
         return StatusCode::UNAUTHORIZED.into_response();
     }
-    Json(photo_ids(&st.photos_dir)).into_response()
+    Json(photo_ids(&[&st.photos_dir, &st.paystubs_dir])).into_response()
 }
 
 async fn photo_put(
@@ -331,19 +353,35 @@ async fn photo_put(
     }
     let date_ok = meta.date.len() == 10
         && meta.date.chars().enumerate().all(|(i, c)| if i == 4 || i == 7 { c == '-' } else { c.is_ascii_digit() });
-    let kind_ok = matches!(meta.kind.as_str(), "checkout" | "clockout");
-    // JPEG files start with FF D8 FF
-    if !safe_id(&id) || !date_ok || !kind_ok || body.len() < 3 || body[..3] != [0xFF, 0xD8, 0xFF] {
-        return (StatusCode::BAD_REQUEST, "bad photo").into_response();
+    let is_stub = meta.kind == "paystub";
+    let kind_ok = matches!(meta.kind.as_str(), "checkout" | "clockout" | "paystub");
+    let ext = match (is_stub, sniff(&body)) {
+        (false, Some("jpg")) => Some("jpg".to_string()),
+        (false, _) => None, // slip photos are always JPEG (the app converts them)
+        (true, Some(e)) => Some(e.to_string()),
+        (true, None) => {
+            let e = meta.ext.to_ascii_lowercase();
+            let safe = !e.is_empty() && e.len() <= 5 && e.chars().all(|c| c.is_ascii_alphanumeric())
+                && !matches!(e.as_str(), "exe" | "bat" | "cmd" | "com" | "js" | "vbs" | "ps1" | "msi" | "scr" | "html" | "htm" | "lnk");
+            Some(if safe { e } else { "bin".into() })
+        }
+    };
+    let (Some(ext), true, true, true) = (ext, safe_id(&id), date_ok, kind_ok) else {
+        return (StatusCode::BAD_REQUEST, "bad file").into_response();
+    };
+    if body.is_empty() {
+        return (StatusCode::BAD_REQUEST, "empty file").into_response();
     }
-    if find_photo(&st.photos_dir, &id).is_none() {
-        let path = st.photos_dir.join(format!("{}_{}_{}.jpg", meta.date, meta.kind, id));
+    if find_photo(&[&st.photos_dir, &st.paystubs_dir], &id).is_none() {
+        let dir = if is_stub { &st.paystubs_dir } else { &st.photos_dir };
+        let path = dir.join(format!("{}_{}_{}.{}", meta.date, meta.kind, id, ext));
         let tmp = path.with_extension("part");
         if std::fs::write(&tmp, &body).and_then(|_| std::fs::rename(&tmp, &path)).is_err() {
             return StatusCode::INTERNAL_SERVER_ERROR.into_response();
         }
         if !peer.local() {
-            println!("  received {} slip photo for {} ({} KB)", if meta.kind == "checkout" { "checkout" } else { "clock-out" }, meta.date, body.len() / 1024);
+            let what = match meta.kind.as_str() { "checkout" => "checkout slip photo", "clockout" => "clock-out slip photo", _ => "paystub" };
+            println!("  received {what} for {} ({} KB)", meta.date, body.len() / 1024);
         }
     }
     StatusCode::NO_CONTENT.into_response()
@@ -364,18 +402,36 @@ async fn photo_get(
     if !safe_id(&id) {
         return StatusCode::BAD_REQUEST.into_response();
     }
-    match find_photo(&st.photos_dir, &id).and_then(|p| std::fs::read(p).ok()) {
-        Some(bytes) => ([(header::CONTENT_TYPE, "image/jpeg"), (header::CACHE_CONTROL, "private, max-age=31536000")], bytes).into_response(),
+    match find_photo(&[&st.photos_dir, &st.paystubs_dir], &id).and_then(|p| std::fs::read(&p).ok().map(|b| (p, b))) {
+        Some((p, bytes)) => {
+            let mime = mime_guess::from_path(&p).first_or_octet_stream().to_string();
+            let name = p.file_name().and_then(|n| n.to_str()).unwrap_or("file").to_string();
+            Response::builder()
+                .header(header::CONTENT_TYPE, mime)
+                .header(header::CACHE_CONTROL, "private, max-age=31536000")
+                // never render uploaded files as pages on this origin
+                .header("x-content-type-options", "nosniff")
+                .header(header::CONTENT_DISPOSITION, format!("inline; filename=\"{name}\""))
+                .header("content-security-policy", "sandbox")
+                .body(Body::from(bytes))
+                .unwrap()
+        }
         None => StatusCode::NOT_FOUND.into_response(),
     }
 }
 
 /// Desktop only: open the photos folder in File Explorer.
-async fn open_photos_folder(State(st): State<Shared>, Extension(peer): Extension<Peer>, headers: HeaderMap) -> StatusCode {
+#[derive(Deserialize)]
+struct Which {
+    #[serde(default)]
+    which: String,
+}
+
+async fn open_photos_folder(State(st): State<Shared>, Extension(peer): Extension<Peer>, headers: HeaderMap, Query(w): Query<Which>) -> StatusCode {
     if !peer.local() || !local_host_header(&headers) {
         return StatusCode::FORBIDDEN;
     }
-    open::that(&st.photos_dir).ok();
+    open::that(if w.which == "paystubs" { &st.paystubs_dir } else { &st.photos_dir }).ok();
     StatusCode::NO_CONTENT
 }
 
@@ -544,10 +600,13 @@ async fn main() {
 
     let photos_dir = dir.join("photos");
     std::fs::create_dir_all(&photos_dir).ok();
+    let paystubs_dir = dir.join("paystubs");
+    std::fs::create_dir_all(&paystubs_dir).ok();
     let state: Shared = Arc::new(AppState {
         store: Mutex::new(store),
         path: path.clone(),
         photos_dir: photos_dir.clone(),
+        paystubs_dir: paystubs_dir.clone(),
         ca_der: ca.der().to_vec(),
         lan_ips: ips.clone(),
     });
@@ -556,7 +615,7 @@ async fn main() {
         .route("/api/sync", post(api_sync))
         .route("/api/check", get(api_check))
         .route("/api/photos", get(photo_list))
-        .route("/api/photos/{id}", get(photo_get).put(photo_put).layer(DefaultBodyLimit::max(12 * 1024 * 1024)))
+        .route("/api/photos/{id}", get(photo_get).put(photo_put).layer(DefaultBodyLimit::max(25 * 1024 * 1024)))
         .route("/api/open-photos", post(open_photos_folder))
         .route("/export.csv", get(export_csv))
         .route("/ca.crt", get(ca_cert))
@@ -590,6 +649,7 @@ async fn main() {
     }
     println!("  Pair phone: http://localhost:{HTTP_PORT}/setup");
     println!("  Slip photos: {}", photos_dir.display());
+    println!("  Paystubs:   {}", paystubs_dir.display());
     println!("Leave this window open while you want the phone to sync. Ctrl+C to quit.");
 
     if std::env::var("REVEST_NO_BROWSER").is_err() {

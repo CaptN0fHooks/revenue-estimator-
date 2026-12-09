@@ -54,6 +54,25 @@ library. Photos are shrunk to about 300 KB, kept on the phone so they work offli
 the PC on sync as `%APPDATA%\RevenueEstimator\photos\<date>_<checkout|clockout>_<id>.jpg`.
 Removing a photo in the app leaves the PC's copy alone.
 
+**Paystub review:** Paychecks tab › *Upload paystub*. PDFs from payroll are read automatically,
+using pdf.js, which runs on the device. For a photo or any other file, you type in the values. The
+Rust engine (`core/src/paystub.rs`) then checks:
+
+* **Math:** each line = rate × hours, the lines add up to gross, and net = gross − taxes −
+  deductions − cash tips already received
+* **Withholding:** federal, California, Social Security, Medicare and SDI recomputed from the
+  official tables, plus the Social Security yearly cap
+* **California law:** every wage-statement item (Labor Code 226(a), 246(i)), payday within 7 days
+  of period end (204), minimum wage, OT at 1.5× and DT at 2× (or a weighted-average rate when two
+  rates were worked), sick leave accrual of 1 h per 30 h (246)
+* **Year to date:** previous stub's YTD + this period = this YTD for every line
+* **Your log:** hours compared with your logged shifts, and days with possible missed meal breaks
+  but no premium on the stub
+
+*Use for year-to-date* updates the app's YTD and sick-leave baseline from your latest stub.
+Uploaded files are copied to the PC under `%APPDATA%\RevenueEstimator\paystubs\`. The review is
+an automated checklist, not a lawyer or CPA.
+
 Not automatic: reporting-time pay, split-shift premium and missed rest breaks. Add any of these
 as premium hours on the shift.
 
@@ -107,6 +126,8 @@ Social Security cap stay right.
 ./build.sh windows # cross-compile from Linux (needs mingw-w64)
 ```
 GitHub Actions also builds `revenue-estimator.exe` on every push (Actions tab › artifacts).
+
+Third-party: pdf.js 3.11 (Apache-2.0, `web/vendor/pdfjs/LICENSE`).
 
 Layout: `core/` pay and tax engine and tests · `wasm/` WebAssembly bridge · `desktop/` PC
 hub (axum + rustls) · `web/` the app UI.

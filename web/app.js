@@ -1,7 +1,7 @@
 // Revenue Estimator: phone + desktop UI.
 // All pay and tax math runs in Rust (compiled to WebAssembly). This file only
 // stores shifts, draws the screen, and syncs with the PC.
-import init, { compute, default_settings, merge } from '/pkg/wage_wasm.js';
+import init, { compute, default_settings, merge, parse_paystub, review_paystub, merge_paystubs } from '/pkg/wage_wasm.js';
 
 const $ = s => document.querySelector(s);
 const IS_DESKTOP = ['localhost', '127.0.0.1'].includes(location.hostname);
@@ -13,11 +13,13 @@ const LS = {
   set: (k, v) => localStorage.setItem('re.' + k, JSON.stringify(v)),
 };
 let shifts = LS.get('shifts', []);
+let paystubs = LS.get('paystubs', []);
 let settings = null;
 let settingsUpdatedAt = LS.get('settings_updated_at', 0);
 let report = null;
 
 function saveShifts() { LS.set('shifts', shifts); }
+function savePaystubs() { LS.set('paystubs', paystubs); }
 function saveSettings(touch = true) {
   if (touch) settingsUpdatedAt = Date.now();
   LS.set('settings', settings); LS.set('settings_updated_at', settingsUpdatedAt);
@@ -174,6 +176,14 @@ async function uploadPhotos() {
       if (up.ok) { rec.uploaded = true; await photoPut(rec); sent++; }
     }
   }
+  for (const ps of paystubs.filter(x => !x.deleted && x.file_id && !have.has(x.file_id))) {
+    const rec = await photoGet(ps.file_id).catch(() => null);
+    if (!rec) continue;
+    const date = ps.stub.pay_date || localISO().slice(0, 10);
+    const ext = (ps.file_name.split('.').pop() || '').replace(/[^a-z0-9]/gi, '').slice(0, 5);
+    const up = await fetch(`/api/photos/${ps.file_id}?date=${date}&kind=paystub&ext=${ext}`, { method: 'PUT', headers: { 'x-pair-code': code, 'content-type': ps.mime || 'application/octet-stream' }, body: rec.blob });
+    if (up.ok) { rec.uploaded = true; await photoPut(rec); sent++; }
+  }
   return sent;
 }
 
@@ -218,10 +228,202 @@ function renderSlips() {
   fillThumbs(box);
 }
 
+// ------------------------------------------------------------ paystubs
+// Upload a paystub (PDF, photo or any file). PDFs are read automatically with
+// pdf.js; for anything else you type in the numbers. The Rust engine reviews it.
+let pdfjsP = null;
+function loadPdfJs() {
+  return pdfjsP ||= new Promise((ok, bad) => {
+    const sc = document.createElement('script'); sc.src = '/vendor/pdfjs/pdf.min.js';
+    sc.onload = () => { window.pdfjsLib.GlobalWorkerOptions.workerSrc = '/vendor/pdfjs/pdf.worker.min.js'; ok(window.pdfjsLib); };
+    sc.onerror = () => { pdfjsP = null; bad(new Error('Could not load the PDF reader')); };
+    document.head.appendChild(sc);
+  });
+}
+
+// PDF -> printed text rows, top to bottom, left to right.
+async function pdfLines(blob) {
+  const lib = await loadPdfJs();
+  const doc = await lib.getDocument({ data: new Uint8Array(await blob.arrayBuffer()) }).promise;
+  const out = [];
+  for (let n = 1; n <= Math.min(doc.numPages, 4); n++) {
+    const page = await doc.getPage(n);
+    const tc = await page.getTextContent();
+    const rows = [];
+    for (const it of tc.items) {
+      if (!it.str || !it.str.trim()) continue;
+      const x = it.transform[4], y = it.transform[5];
+      let row = rows.find(r => Math.abs(r.y - y) < 2.5);
+      if (!row) rows.push(row = { y, items: [] });
+      row.items.push({ x, s: it.str.trim() });
+    }
+    rows.sort((a, b) => b.y - a.y);
+    for (const r of rows) out.push(r.items.sort((a, b) => a.x - b.x).map(i => i.s).join(' ').replace(/\s+/g, ' '));
+  }
+  return out;
+}
+
+const emptyStub = () => ({ source: 'manual', earnings: [], other_taxes: [], deductions: [], employer: '', employee: '', employee_id: '', fed_status: '', ca_status: '', employer_address: false, tips_in_out: false });
+
+function reviewOf(rec) {
+  try {
+    const others = paystubs.filter(x => x.id !== rec.id && !x.deleted);
+    return JSON.parse(review_paystub(JSON.stringify(rec.stub), JSON.stringify(settings), JSON.stringify(shifts), JSON.stringify(others)));
+  } catch (e) { console.error(e); return null; }
+}
+
+async function uploadPaystub() {
+  const inp = $('#stubInput'); inp.value = '';
+  const file = await new Promise(ok => { inp.onchange = () => ok(inp.files[0] || null); inp.click(); });
+  if (!file) return;
+  if (file.size > 25 * 1024 * 1024) { alert('That file is over 25 MB.'); return; }
+  const isPdf = file.type === 'application/pdf' || /\.pdf$/i.test(file.name);
+  const isImg = file.type.startsWith('image/');
+  let blob = file, mime = file.type || 'application/octet-stream', name = file.name || 'paystub';
+  if (isImg && !/heic|heif/i.test(file.type)) {
+    try { blob = await compressImage(file); mime = 'image/jpeg'; name = name.replace(/\.[^.]+$/, '') + '.jpg'; } catch {}
+  }
+  let stub = emptyStub(), readOk = false;
+  if (isPdf) {
+    try {
+      $('#stubStatus').textContent = 'Reading PDF…';
+      stub = JSON.parse(parse_paystub(JSON.stringify(await pdfLines(file))));
+      readOk = stub.gross != null || stub.net != null;
+    } catch (e) { console.warn(e); }
+    $('#stubStatus').textContent = '';
+  }
+  // duplicate?
+  if (readOk) {
+    const dup = paystubs.find(x => !x.deleted && x.stub.pay_date === stub.pay_date && x.stub.net === stub.net);
+    if (dup && !confirm(`You already uploaded the paystub dated ${stub.pay_date}. Add it again?`)) { openStub(dup.id); return; }
+  }
+  const fileId = uuid();
+  await photoPut({ id: fileId, blob, uploaded: false, kind: 'paystub' });
+  const rec = { id: uuid(), file_id: fileId, file_name: name, mime, stub, added_at: Date.now(), updated_at: Date.now(), deleted: false };
+  paystubs.push(rec); savePaystubs(); renderStubs(); scheduleSync();
+  if (readOk) openStub(rec.id);
+  else {
+    if (isPdf) alert("Couldn't read the numbers from this PDF (it may be a scan). Type in the main numbers from the stub.");
+    editStub(rec.id);
+  }
+}
+
+const ICON = { ok: '✓', info: 'ℹ', warn: '!', issue: '✕' };
+function renderStubs() {
+  const list = paystubs.filter(x => !x.deleted).sort((a, b) => (b.stub.pay_date || '').localeCompare(a.stub.pay_date || ''));
+  $('#stubList').innerHTML = list.map(rec => {
+    const rv = reviewOf(rec), st = rec.stub;
+    const cls = !rv ? '' : rv.issues ? 'issue' : rv.warnings ? 'warn' : 'ok';
+    return `<button class="card shift" data-stub="${rec.id}"><span>
+      <span class="t"><b>${st.pay_date ? 'Pay date ' + fmtDate(st.pay_date, { month: 'short', day: 'numeric', year: 'numeric' }) : 'Paystub (no date yet)'}</b></span>
+      <div class="m">${st.net != null ? 'Net ' + money(st.net) : ''}${st.gross != null ? ' · gross ' + money(st.gross) : ''}${rec.file_name ? ' · ' + esc(rec.file_name) : ''}</div>
+      ${rv ? `<div class="badge ${cls}">${ICON[cls] || ''} ${esc(rv.headline)}</div>` : ''}</span><span>›</span></button>`;
+  }).join('') || '<p class="muted">No paystubs uploaded yet.</p>';
+}
+
+function openStub(id) {
+  const rec = paystubs.find(x => x.id === id); if (!rec) return;
+  const rv = reviewOf(rec), st = rec.stub;
+  const d = $('#stubDlg');
+  $('#stubTitle').textContent = st.pay_date ? 'Paystub · ' + fmtDate(st.pay_date, { month: 'short', day: 'numeric', year: 'numeric' }) : 'Paystub';
+  const period = st.period_start && st.period_end ? `${fmtDate(st.period_start, { month: 'numeric', day: 'numeric' })}–${fmtDate(st.period_end, { month: 'numeric', day: 'numeric' })}` : '';
+  const cls = !rv ? '' : rv.issues ? 'issue' : rv.warnings ? 'warn' : 'ok';
+  $('#stubBody').innerHTML = !rv ? '<p class="flag">Could not review this stub.</p>' : `
+    <p class="muted">${period ? 'Period ' + period + ' · ' : ''}${st.source === 'pdf' ? 'Read from PDF' : 'Typed in'} · ${rv.ok} checks passed</p>
+    <div class="badge big ${cls}">${ICON[cls]} ${esc(rv.headline)}</div>
+    ${rv.checks.map(c => `<div class="check ${c.status}"><span class="ic">${ICON[c.status]}</span><div>
+      <div class="ct"><span class="area">${esc(c.area)}</span> ${esc(c.title)}</div>
+      ${c.detail ? `<div class="cd">${esc(c.detail)}</div>` : ''}</div></div>`).join('')}
+    <p class="muted small-text" style="margin-top:14px">This is an automated checklist using California law and the IRS/EDD tables. It isn't a lawyer or CPA. If something is flagged, ask payroll first. The California Labor Commissioner (DLSE) handles unpaid-wage claims, and a tax professional can help with withholding.</p>`;
+  $('#stubView').style.display = rec.file_id ? '' : 'none';
+  $('#stubView').onclick = async () => {
+    let r = await photoGet(rec.file_id).catch(() => null);
+    let blob = r && r.blob;
+    if (!blob) {
+      try { const resp = await fetch('/api/photos/' + rec.file_id, { headers: { 'x-pair-code': LS.get('code', '') } }); if (resp.ok) { blob = await resp.blob(); await photoPut({ id: rec.file_id, blob, uploaded: true, kind: 'paystub' }); } } catch {}
+    }
+    if (!blob) { alert("The file isn't on this device yet. Sync with your PC first."); return; }
+    const url = URL.createObjectURL(blob.type ? blob : new Blob([blob], { type: rec.mime }));
+    if (blob.type.startsWith('image/') || rec.mime.startsWith('image/')) {
+      $('#viewerTitle').textContent = rec.file_name; $('#viewerImg').src = url; $('#viewerDelete').style.display = 'none';
+      $('#viewer').addEventListener('close', () => { $('#viewerDelete').style.display = ''; }, { once: true });
+      $('#viewer').showModal();
+    } else {
+      const a = document.createElement('a'); a.href = url; a.target = '_blank'; a.rel = 'noopener'; a.download = rec.file_name; a.click();
+    }
+  };
+  $('#stubEdit').onclick = () => { d.close(); editStub(id); };
+  const latest = paystubs.filter(x => !x.deleted && x.stub.pay_date).sort((a, b) => b.stub.pay_date.localeCompare(a.stub.pay_date))[0];
+  $('#stubBaseline').style.display = latest && latest.id === id && st.period_end && st.gross_ytd != null ? '' : 'none';
+  $('#stubBaseline').onclick = () => {
+    if (!confirm(`Update your year-to-date numbers and sick leave from this stub (as of ${st.period_end})? Shifts on or before that date then won't be counted twice.`)) return;
+    const tipsYtd = st.earnings.filter(e => /tip/i.test(e.label)).reduce((a, e) => a + (e.ytd || 0), 0);
+    settings.baseline = {
+      as_of: st.period_end, ytd_gross: st.gross_ytd || 0, ytd_federal: st.federal_ytd || 0, ytd_social_security: st.social_security_ytd || 0,
+      ytd_medicare: st.medicare_ytd || 0, ytd_california: st.california_ytd || 0, ytd_ca_sdi: st.ca_sdi_ytd || 0,
+      ytd_tips: Math.round(tipsYtd * 100) / 100, ytd_net: st.net_ytd || 0, sick_hours_available: st.sick_available || 0,
+    };
+    saveSettings(); fillSettings(); render(); scheduleSync();
+    $('#stubBaseline').textContent = 'Updated ✓'; setTimeout(() => $('#stubBaseline').textContent = 'Use for year-to-date', 1500);
+  };
+  $('#stubDelete').onclick = () => {
+    if (!confirm('Delete this paystub from the app? (The file on your PC is kept.)')) return;
+    rec.deleted = true; rec.updated_at = Date.now(); savePaystubs(); renderStubs(); scheduleSync(); d.close();
+  };
+  d.showModal();
+}
+
+// Edit form: every value, plus earnings lines.
+const STUB_FIELDS = [
+  ['pay_date', 'Pay date', 'date'], ['period_start', 'Period start', 'date'], ['period_end', 'Period end', 'date'],
+  ['hours_total', 'Total hours'], ['gross', 'Gross pay'], ['gross_ytd', 'Gross YTD'],
+  ['federal', 'Federal W/H'], ['federal_ytd', 'Federal YTD'], ['social_security', 'Social Security'], ['social_security_ytd', 'Social Security YTD'],
+  ['medicare', 'Medicare'], ['medicare_ytd', 'Medicare YTD'], ['california', 'California W/H'], ['california_ytd', 'California YTD'],
+  ['ca_sdi', 'CA SDI'], ['ca_sdi_ytd', 'CA SDI YTD'], ['net', 'Net pay'], ['net_ytd', 'Net pay YTD'],
+  ['sick_accrued', 'Sick leave earned (h)'], ['sick_ytd', 'Sick leave YTD (h)'], ['sick_available', 'Sick leave available (h)'],
+];
+function earnRow(e = {}) {
+  const div = document.createElement('div'); div.className = 'earnrow';
+  const v = x => x == null ? '' : x;
+  div.innerHTML = `<input class="el" placeholder="Regular" value="${esc(e.label || '')}"><input class="er" type="number" step="0.01" inputmode="decimal" placeholder="rate" value="${v(e.rate)}">
+    <input class="eh" type="number" step="0.01" inputmode="decimal" placeholder="hours" value="${v(e.hours)}"><input class="ec" type="number" step="0.01" inputmode="decimal" placeholder="current" value="${v(e.current)}">
+    <input class="ey" type="number" step="0.01" inputmode="decimal" placeholder="YTD" value="${v(e.ytd)}"><button type="button" class="small danger">✕</button>`;
+  div.querySelector('button').onclick = () => div.remove();
+  return div;
+}
+function editStub(id) {
+  const rec = paystubs.find(x => x.id === id); if (!rec) return;
+  const st = rec.stub, f = $('#stubForm'), d = $('#stubFormDlg');
+  $('#stubFields').innerHTML = STUB_FIELDS.map(([k, label, type]) =>
+    `<label>${label} <input name="${k}" type="${type || 'number'}" ${type ? '' : 'step="0.01" inputmode="decimal"'} value="${st[k] == null ? '' : st[k]}"></label>`).join('');
+  const box = $('#earnRows'); box.innerHTML = '';
+  (st.earnings.length ? st.earnings : [{ label: 'Regular', rate: settings.base_rate }, { label: 'Overtime', rate: settings.base_rate * 1.5 }]).forEach(e => box.appendChild(earnRow(e)));
+  $('#addEarn').onclick = () => box.appendChild(earnRow());
+  f.tips_in_out.checked = !!st.tips_in_out;
+  f.fed_status.value = st.fed_status || 'S'; f.ca_status.value = st.ca_status || 'S/0';
+  f.deductions_total.value = st.deductions.reduce((a, x) => a + x.current, 0) || '';
+  d.onclose = () => {
+    if (d.returnValue !== 'save') return;
+    const n = v => v === '' || v == null ? null : Number(v);
+    for (const [k, , type] of STUB_FIELDS) st[k] = type === 'date' ? (f[k].value || null) : n(f[k].value);
+    st.earnings = [...box.querySelectorAll('.earnrow')].map(r => ({
+      label: r.querySelector('.el').value.trim() || 'Earnings', rate: n(r.querySelector('.er').value), hours: n(r.querySelector('.eh').value),
+      current: n(r.querySelector('.ec').value) ?? Math.round((n(r.querySelector('.er').value) || 0) * (n(r.querySelector('.eh').value) || 0) * 100) / 100,
+      ytd: n(r.querySelector('.ey').value),
+    })).filter(e => e.current || e.hours || e.ytd);
+    st.tips_in_out = f.tips_in_out.checked; st.fed_status = f.fed_status.value.trim(); st.ca_status = f.ca_status.value.trim();
+    const dt = n(f.deductions_total.value);
+    st.deductions = dt ? [{ label: 'Deductions', current: dt, ytd: null }] : [];
+    if (st.source !== 'pdf') st.source = 'manual';
+    rec.updated_at = Date.now(); savePaystubs(); renderStubs(); scheduleSync(); openStub(id);
+  };
+  d.returnValue = ''; d.showModal();
+}
+
 // ------------------------------------------------------------ render
 function render() {
   recompute(); if (!report) return;
-  renderToday(); renderSlips(); renderShifts(); renderPay(); renderSync();
+  renderToday(); renderSlips(); renderShifts(); renderPay(); renderStubs(); renderSync();
 }
 
 function sumCard(sm, extra = '') {
@@ -455,13 +657,15 @@ async function sync() {
     const r = await fetch('/api/sync', {
       method: 'POST', signal: ctl.signal, cache: 'no-store',
       headers: { 'content-type': 'application/json', 'x-pair-code': code },
-      body: JSON.stringify({ settings, settings_updated_at: settingsUpdatedAt, shifts }),
+      body: JSON.stringify({ settings, settings_updated_at: settingsUpdatedAt, shifts, paystubs }),
     });
     if (r.status === 401) { syncState = { cls: 'bad', text: 'Wrong code', detail: 'The PC rejected the pairing code. Check it on the PC setup page.' }; return renderSync(); }
     if (!r.ok) throw new Error('HTTP ' + r.status);
     const data = await r.json();
     // Newest edit wins (also keeps anything changed while the request was in flight)
     shifts = JSON.parse(merge(JSON.stringify(data.shifts), JSON.stringify(shifts)));
+    paystubs = JSON.parse(merge_paystubs(JSON.stringify(data.paystubs || []), JSON.stringify(paystubs)));
+    savePaystubs();
     if (data.settings_updated_at >= settingsUpdatedAt) { settings = data.settings; settingsUpdatedAt = data.settings_updated_at; saveSettings(false); fillSettings(); }
     saveShifts();
     LS.set('last_sync', Date.now());
@@ -521,6 +725,9 @@ async function boot() {
   $('#settingsForm').onsubmit = readSettings;
   $('#saveCode').onclick = () => { LS.set('code', $('#code').value.trim().toUpperCase()); sync(); };
   $('#syncBtn').onclick = sync;
+  $('#uploadStub').onclick = uploadPaystub;
+  $('#stubList').onclick = e => { const id = e.target.closest('[data-stub]')?.dataset.stub; if (id) openStub(id); };
+  $('#openStubs').onclick = e => { e.preventDefault(); fetch('/api/open-photos?which=paystubs', { method: 'POST' }); };
 
   installHint();
   render();
