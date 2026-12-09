@@ -472,10 +472,11 @@ function openCompare(id) {
   sections.push(`<div class="badge big ${cls}">${{ ok: '✓', warn: '!', issue: '✕', info: 'ℹ' }[cls]} ${esc(c.headline)}</div>
     <div class="vs big"><div><span class="k">Your estimate (${c.logged_days} day${c.logged_days === 1 ? '' : 's'} logged)</span><b>${money(c.estimate_net)}</b><span class="k">gross ${money(c.estimate_gross)}</span></div>
     <div><span class="k">Actual paystub</span><b>${c.actual_net != null ? money(c.actual_net) : '—'}</b><span class="k">gross ${c.actual_gross != null ? money(c.actual_gross) : '—'}</span></div>
-    <div><span class="k">Difference</span><b class="d ${cls}">${signed(d, 'money')}</b></div></div>`);
+    <div><span class="k">Difference</span><b class="d ${cls}">${signed(d, 'money')}</b></div></div>
+    ${c.owed_total > 0 ? `<div class="owed">Estimated amount owed to you: <b>${money(c.owed_total)}</b><span class="muted"> (red items, priced without double counting)</span></div>` : ''}`);
   if (c.net_explained.length) sections.push(`<div class="explain"><b>What makes up the difference</b><ul>${c.net_explained.map(x => `<li>${esc(x)}</li>`).join('')}</ul></div>`);
   sections.push(`<h3>Flags a payroll auditor would notice</h3>` + (c.flags.length ? c.flags.map(f => `<div class="check ${f.status}"><span class="ic">${ICON[f.status]}</span><div>
-      <div class="ct"><span class="area">${esc(f.area)}</span> ${esc(f.title)}</div>${f.detail ? `<div class="cd">${esc(f.detail)}</div>` : ''}</div></div>`).join('') : '<p class="muted">None.</p>'));
+      <div class="ct"><span class="area">${esc(f.area)}</span> ${esc(f.title)}${f.amount ? ` <span class="amt">${money(f.amount)}</span>` : ''}</div>${f.detail ? `<div class="cd">${esc(f.detail)}</div>` : ''}</div></div>`).join('') : '<p class="muted">None.</p>'));
   sections.push(`<h3>Segment by segment</h3><div class="tablewrap"><table class="cmp"><thead><tr><th></th><th>Estimate</th><th>Actual</th><th>Diff</th></tr></thead><tbody>
     ${c.rows.map(r => `<tr class="${r.segment === 'Gross pay' || r.segment.startsWith('Net pay') ? 'total' : ''}"><td><span class="dot ${DOT[r.status]}"></span>${esc(r.segment)}${r.note ? `<div class="cd">${esc(r.note)}</div>` : ''}</td>
       <td>${fmtV(r.estimate, r.unit)}</td><td>${fmtV(r.actual, r.unit)}</td><td class="d ${DOT[r.status]}">${r.status === 'match' ? '✓' : signed(r.diff, r.unit)}</td></tr>`).join('')}

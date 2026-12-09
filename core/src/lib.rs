@@ -251,7 +251,7 @@ fn hours_between(a: NaiveDateTime, b: NaiveDateTime) -> f64 {
 }
 
 /// Worked intervals of one shift (clock-in to clock-out minus meal breaks).
-fn work_intervals(s: &Shift, now: NaiveDateTime) -> Vec<(NaiveDateTime, NaiveDateTime)> {
+pub(crate) fn work_intervals(s: &Shift, now: NaiveDateTime) -> Vec<(NaiveDateTime, NaiveDateTime)> {
     let end = s.clock_out.unwrap_or(now).max(s.clock_in);
     let mut breaks: Vec<(NaiveDateTime, NaiveDateTime)> = s
         .breaks
@@ -433,10 +433,15 @@ pub fn compute(settings: &Settings, shifts: &[Shift], now: NaiveDateTime) -> Rep
     let mut day_results: BTreeMap<NaiveDate, DayResult> = BTreeMap::new();
     let mut period_results = Vec::new();
     // YTD SS/Medicare wages by pay-date year, seeded from the paystub baseline
+    // The baseline comes from a paystub whose period ended on `as_of`; its YTD
+    // belongs to that stub's pay-date year (W-2 wages are counted when paid).
+    let baseline_pay_year = baseline.as_ref().map(|b| (b.as_of + Duration::days(settings.pay_date_offset_days)).year());
     let mut ytd_wages: BTreeMap<i32, f64> = BTreeMap::new();
-    if let Some(b) = &baseline {
-        ytd_wages.insert(b.as_of.year(), b.ytd_gross);
+    if let (Some(b), Some(y)) = (&baseline, baseline_pay_year) {
+        ytd_wages.insert(y, b.ytd_gross);
     }
+    // pay date of each day's paycheck, for year-to-date by pay date
+    let mut paid_on: BTreeMap<NaiveDate, NaiveDate> = BTreeMap::new();
     let mut warned_years = std::collections::BTreeSet::new();
 
     for (pstart, dates) in &periods {
@@ -444,10 +449,7 @@ pub fn compute(settings: &Settings, shifts: &[Shift], now: NaiveDateTime) -> Rep
         let pay_date = pend + Duration::days(settings.pay_date_offset_days);
         let tables = tables_for_year(pay_date.year());
         if !tables.verified && warned_years.insert(pay_date.year()) {
-            notices.push(format!(
-                "Paychecks dated {}: official {} withholding tables aren't loaded yet. Using {} brackets with the announced SDI rate ({:.1}%). Estimates may be off by a few dollars.",
-                pay_date.year(), pay_date.year(), 2026, tables.ca_sdi_rate * 100.0
-            ));
+            notices.push(format!("Paychecks dated {}. {}", pay_date.year(), tables.provisional_note));
         }
         if rate < tables.ca_min_wage {
             notices.push(format!(
@@ -497,6 +499,7 @@ pub fn compute(settings: &Settings, shifts: &[Shift], now: NaiveDateTime) -> Rep
             }
             .tidy();
             pm.add(&m);
+            paid_on.insert(*d, pay_date);
             day_results.insert(*d, DayResult {
                 date: *d,
                 in_progress: w.in_progress,
@@ -533,12 +536,14 @@ pub fn compute(settings: &Settings, shifts: &[Shift], now: NaiveDateTime) -> Rep
     let ys = NaiveDate::from_ymd_opt(today.year(), 1, 1).unwrap();
     let ye = NaiveDate::from_ymd_opt(today.year(), 12, 31).unwrap();
 
-    // YTD = paystub baseline (same year) + logged days after the baseline
+    // YTD, the way the paystub and W-2 count it: by PAY date. Paystub baseline
+    // (if its paycheck is dated this year) + logged days whose paycheck is dated
+    // this year and that aren't already in the baseline. Days worked in late
+    // December but paid in January belong to next year.
     let (mut ytd_gross, mut ytd_net, mut ytd_tips, mut ytd_wh, mut sick) =
         (0.0, 0.0, 0.0, Withholding::default(), 0.0);
-    let mut ytd_from = ys;
     if let Some(b) = &baseline {
-        if b.as_of.year() == today.year() {
+        if baseline_pay_year == Some(today.year()) {
             ytd_gross = b.ytd_gross;
             ytd_net = b.ytd_net;
             ytd_tips = b.ytd_tips;
@@ -549,12 +554,12 @@ pub fn compute(settings: &Settings, shifts: &[Shift], now: NaiveDateTime) -> Rep
                 california: b.ytd_california,
                 ca_sdi: b.ytd_ca_sdi,
             };
-            ytd_from = b.as_of + Duration::days(1);
         }
         sick = b.sick_hours_available;
     }
-    for (d, r) in day_results.range(ytd_from..=ye) {
-        if *d >= ys {
+    for (d, r) in &day_results {
+        let paid_this_year = paid_on.get(d).map(|p| p.year() == today.year()).unwrap_or(false);
+        if paid_this_year && after_baseline(*d) {
             ytd_gross += r.money.gross;
             ytd_net += r.money.net_check;
             ytd_tips += r.money.tips;
@@ -872,5 +877,74 @@ mod tests {
         let legacy = r#"[{"id":"y","clock_in":"2026-12-01T09:00:00","clock_out":null}]"#;
         let v: Vec<Shift> = serde_json::from_str(legacy).unwrap();
         assert!(v[0].photos.is_empty());
+    }
+
+    // ---- audit scenarios: expected values worked by hand, not by the engine
+    fn d(y: i32, m: u32, day: u32) -> NaiveDate {
+        NaiveDate::from_ymd_opt(y, m, day).unwrap()
+    }
+
+    #[test]
+    fn audit_full_workweek_daily_weekly_and_seventh_day() {
+        // Workweek Tue 11/24 - Mon 11/30/2026 (same weekday as the period anchor).
+        // Tue-Fri 10 h, Sat 6 h, Sun 8 h, Mon 9 h (7th consecutive day). No meals needed to test hours.
+        //   Tue-Fri: 8 reg + 2 OT each   -> reg 32, OT 8
+        //   Sat 6:   6 reg               -> reg 38
+        //   Sun 8:   only 2 reg left to 40 -> reg 40, the other 6 h weekly OT -> OT 14
+        //   Mon 7th day 9 h: first 8 at 1.5x, last 1 at 2x -> OT 22, DT 1
+        // Wages: 40 x 22 + 22 x 33 + 1 x 44 = 880 + 726 + 44 = 1,650.00
+        // FLSA OT = 63 - 40 = 23 h -> federal qualified-OT premium 23 x 11 = 253.00
+        let mut v = Vec::new();
+        for (i, (day, h)) in [(24, 10), (25, 10), (26, 10), (27, 10), (28, 6), (29, 8), (30, 9)].iter().enumerate() {
+            let a = format!("2026-11-{day} 06:00");
+            let b = format!("2026-11-{day} {:02}:00", 6 + h);
+            v.push(shift(&format!("w{i}"), &a, &b, None));
+        }
+        let r = compute(&Settings::default(), &v, dt("2026-12-01 00:00"));
+        let m = &r.periods.iter().find(|p| p.start == d(2026, 11, 24)).unwrap().money;
+        assert_eq!((m.hours, m.regular_hours, m.overtime_hours, m.double_time_hours), (63.0, 40.0, 22.0, 1.0));
+        assert_eq!(m.wages, 1_650.0);
+        assert_eq!(m.fed_qualified_ot_premium, 253.0);
+        assert!(r.days.iter().find(|x| x.date == d(2026, 11, 30)).unwrap().seventh_day);
+    }
+
+    #[test]
+    fn audit_take_home_identity_and_sick_accrual() {
+        // gross = wages + premiums + cash tips + card tips; check = gross - taxes - cash tips
+        let mut s = shift("a", "2026-12-01 09:00", "2026-12-01 17:30", Some(("2026-12-01 13:00", "2026-12-01 13:30")));
+        s.tips = 30.0;
+        s.card_tips = 50.0;
+        s.premium_hours = 1.0;
+        let r = compute(&Settings::default(), &[s], dt("2026-12-02 00:00"));
+        let m = &r.days[0].money;
+        assert_eq!(m.hours, 8.0);
+        assert_eq!(m.wages, 176.0);
+        assert_eq!(m.premiums, 22.0);
+        assert_eq!(m.gross, 176.0 + 22.0 + 30.0 + 50.0);
+        assert_eq!(m.net_check, round2(m.gross - m.taxes - 30.0));
+        assert_eq!(m.take_home, round2(m.gross - m.taxes));
+        assert_eq!(m.sick_hours_accrued, round2(8.0 / 30.0));
+    }
+
+    #[test]
+    fn audit_year_to_date_follows_pay_date() {
+        // Period 12/22/2026 - 1/4/2027 is paid 1/8/2027: it's 2027 W-2 wages.
+        let s = vec![shift("dec", "2026-12-28 09:00", "2026-12-28 13:00", None)];
+        let in_2026 = compute(&Settings::default(), &s, dt("2026-12-31 18:00"));
+        let base = Settings::default().baseline.unwrap();
+        assert_eq!(in_2026.ytd_gross, base.ytd_gross, "Dec 28 work isn't in 2026 YTD");
+        let in_2027 = compute(&Settings::default(), &s, dt("2027-01-10 12:00"));
+        assert_eq!(in_2027.ytd_gross, 88.0, "2027 YTD starts fresh and includes the Jan 8 check");
+        // 2027 tables: SDI 1.4% on the Jan 8 check
+        assert_eq!(in_2027.ytd_withholding.ca_sdi, round2(88.0 * 0.014));
+        assert!(in_2027.notices.iter().any(|n| n.contains("2027")));
+    }
+
+    #[test]
+    fn audit_rest_break_counts() {
+        // 10 min per 4 h or major fraction; none under 3.5 h
+        for (h, want) in [(3.4, 0), (3.5, 1), (6.0, 1), (6.1, 2), (10.0, 2), (10.1, 3), (14.0, 3), (14.1, 4)] {
+            assert_eq!(break_flags(&[], h).0, want, "{h} h");
+        }
     }
 }

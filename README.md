@@ -44,7 +44,8 @@ California W/H (S/0) and CA SDI. See `cargo test -p wage_core` (`paystub_*` test
 | Premium pay | You can add the meal/rest premium hours you were paid (1 h of pay each) |
 | Paid sick leave | 1 h per 30 h worked, added to the balance from your last stub |
 | Tips | Declared cash tips are taxed through payroll and subtracted from the check, as on your stub. Card tips (entered at clock-out) are taxed and paid in the check. |
-| Withholding | Federal Pub 15-T (Single), CA DE 44 Method B (S/0), SS 6.2% to $184,500, Medicare 1.45% (+0.9% over $200k), CA SDI 1.3% (no cap) |
+| Withholding | Federal Pub 15-T (Single), CA DE 44 Method B (S/0), SS 6.2% (wage base $184,500 in 2026, $192,300 in 2027), Medicare 1.45% (+0.9% over $200k), CA SDI 1.3% in 2026 / 1.4% in 2027 (no cap). Tables are picked by **pay date**, like payroll does. |
+| Year to date | Counted by pay date, as on your stub and W-2: shifts worked in late December but paid in January count toward the next year. |
 | Local | Huntington Beach and Orange County have no local income tax and no local minimum wage. The state minimum ($16.90 in 2026, $17.40 in 2027) is checked. |
 | Federal 2025–2028 deductions | Shows the "qualified overtime" amount (half-time premium on hours over 40/week; California daily OT doesn't count). It's a filing-time deduction and doesn't change withholding. |
 
@@ -120,9 +121,12 @@ current paycheck's withholding, so the daily numbers add up exactly to the paych
 
 ### Updating each January
 
-Tax tables live in `core/src/tax.rs`. 2027 is pre-filled with the announced SDI rate (1.4%) and
-minimum wage ($17.40), but 2026 brackets are used until the official IRS/EDD 2027 tables are
-entered. Until then the app shows a notice. Add `tables_2027()` and rebuild.
+Tax tables live in `core/src/tax.rs`. For 2027, the federal brackets (Rev. Proc. 2026-35), the
+Social Security wage base ($192,300), SDI (1.4%) and minimum wage ($17.40) are the official
+figures. California income-tax withholding for 2027 is an estimate: the 2026 DE 44 tables indexed
+3.4%. The app shows a notice until it's confirmed. When your first 2027 paystub arrives, upload it:
+the review recomputes California withholding, and any difference shows up there. Then enter
+EDD's 2027 DE 44 Method B values in `tables_2027()` and rebuild. See `docs/payroll-audit.md`.
 
 ## Setup (once)
 

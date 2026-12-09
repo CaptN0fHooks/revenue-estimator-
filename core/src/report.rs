@@ -379,11 +379,19 @@ pub fn report_pdf(stub: &Paystub, settings: &Settings, shifts: &[Shift], prepare
         f.para("No discrepancies found. Hours, rates, tips and withholding on the paystub agree with the time log.", 9.5, false, INK);
     } else {
         f.para("ACTION = likely underpayment or a pay practice to correct.   VERIFY = please confirm; it may be correct.", 8.0, false, MUTED);
+        if c.owed_total > 0.0 {
+            f.need(20.0);
+            f.y -= 15.0;
+            f.pdf.text(ML, f.y, 10.5, true, RED, &format!("Estimated amount owed (ACTION items): {}", m(c.owed_total)));
+            f.para("Priced without overlap: unpaid hours at straight time, overtime at its 0.5× premium, double time at its premium over straight time, plus tips, premiums and deductions. Items without an amount are not included.", 7.8, false, MUTED);
+        }
         f.gap(4.0);
         for (i, x) in review.iter().enumerate() {
             let (label, fg, bg) = if x.status == Status::Issue { ("ACTION", RED, RED_BG) } else { ("VERIFY", AMBER, AMBER_BG) };
             let tx = ML + 74.0;
-            let tw = MR - tx;
+            let amt = x.amount.filter(|a| a.abs() >= 0.005).map(|a| format!("Est. {}", m(a)));
+            let aw = amt.as_ref().map(|a| pdf::width(a, 10.0, true) + 12.0).unwrap_or(0.0);
+            let tw = MR - tx - aw;
             let tl = pdf::wrap(title_of(x), tw, 10.0, true);
             let dl = pdf::wrap(detail_of(x), tw, 8.8, false);
             let h = tl.len() as f32 * 13.0 + dl.len() as f32 * 11.6 + 12.0;
@@ -392,6 +400,9 @@ pub fn report_pdf(stub: &Paystub, settings: &Settings, shifts: &[Shift], prepare
             let page = f.pdf.page_count();
             f.pdf.text(ML + 9.0, top - 13.0, 9.0, true, MUTED, &format!("{}.", i + 1));
             f.tag(ML + 25.0, top - 12.5, label, fg, bg);
+            if let Some(a) = &amt {
+                f.pdf.text_right(MR, top - 13.0, 10.0, true, fg, a);
+            }
             let mut ty = top - 13.0;
             for l in &tl {
                 f.pdf.text(tx, ty, 10.0, true, INK, l);
@@ -624,6 +635,7 @@ pub fn report_csv(stub: &Paystub, settings: &Settings, shifts: &[Shift], prepare
     csv_row(&mut o, &[s("Net pay, time-log estimate"), format!("{:.2}", c.estimate_net)]);
     csv_row(&mut o, &[s("Net pay, paystub"), num(c.actual_net)]);
     csv_row(&mut o, &[s("Difference (paystub - estimate)"), num(c.actual_net.map(|a| a - c.estimate_net))]);
+    csv_row(&mut o, &[s("Estimated amount owed (ACTION items)"), format!("{:.2}", c.owed_total)]);
     o.push_str("\r\n");
 
     csv_row(&mut o, &["Line".into(), "Unit".into(), "Time-log estimate".into(), "Paystub".into(), "Difference".into(), "Result".into(), "Note".into()]);
@@ -632,10 +644,10 @@ pub fn report_csv(stub: &Paystub, settings: &Settings, shifts: &[Shift], prepare
     }
     o.push_str("\r\n");
 
-    csv_row(&mut o, &["Severity".into(), "Area".into(), "Item".into(), "Detail".into()]);
+    csv_row(&mut o, &["Severity".into(), "Area".into(), "Item".into(), "Estimated amount".into(), "Detail".into()]);
     for x in &c.flags {
         let sev = match x.status { Status::Issue => "ACTION", Status::Warn => "VERIFY", Status::Ok => "OK", Status::Info => "NOTE" };
-        csv_row(&mut o, &[sev.into(), x.area.clone(), title_of(x).into(), detail_of(x).into()]);
+        csv_row(&mut o, &[sev.into(), x.area.clone(), title_of(x).into(), num(x.amount), detail_of(x).into()]);
     }
     o.push_str("\r\n");
 
@@ -701,7 +713,7 @@ mod tests {
         assert!(csv.starts_with('\u{feff}'));
         assert!(csv.contains("Employee,\"DOE, JANE\""));
         assert!(csv.contains("2026-11-11,10:00 AM–8:30 PM"));
-        assert!(csv.contains("ACTION,Tips,Credit-card tips not on this check"));
+        assert!(csv.contains("ACTION,Tips,Credit-card tips not on this check: $40.00,40.00,"), "{csv}");
         assert_eq!(file_name(&stub(), "pdf"), "Paycheck-review_2026-11-10_to_2026-11-23.pdf");
     }
 

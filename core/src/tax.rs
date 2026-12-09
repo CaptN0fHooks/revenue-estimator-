@@ -27,8 +27,10 @@ pub struct Bracket {
 pub struct TaxTables {
     pub year: i32,
     /// True when these are the real published tables for `year`.
-    /// False means "fell back to an older year": the UI shows a warning.
+    /// False means some figures are estimates: the UI shows `provisional_note`.
     pub verified: bool,
+    /// What isn't official yet (shown as a notice when `verified` is false).
+    pub provisional_note: String,
     // Federal (Pub 15-T, Worksheet 1A, W-4 2020+, Single, Step 2 unchecked)
     pub fed_single_step1g: f64,
     pub fed_single_brackets: Vec<Bracket>,
@@ -56,6 +58,7 @@ pub fn tables_2026() -> TaxTables {
     TaxTables {
         year: 2026,
         verified: true,
+        provisional_note: String::new(),
         fed_single_step1g: 8_600.0,
         fed_single_brackets: vec![
             b(0.0, 0.0, 0.0),
@@ -96,16 +99,55 @@ pub fn tables_2026() -> TaxTables {
     }
 }
 
-/// Partial 2027 update: only figures already announced (SDI 1.4%,
-/// CA minimum wage $17.40). Brackets are carried over from 2026 and the
-/// table is marked unverified until the IRS/EDD 2027 tables are entered.
-pub fn tables_2027_provisional() -> TaxTables {
+/// 2027 tables.
+///
+/// Official: federal brackets and standard deduction (Rev. Proc. 2026-35:
+/// single $16,600; 10% to $12,800, 12% to $52,025, 22% to $109,125, 24% to
+/// $208,325, 32% to $264,550, 35% to $661,375), Social Security wage base
+/// $192,300 (SSA, Oct 14 2026), CA SDI 1.4% (EDD) and CA minimum wage $17.40
+/// (Dept. of Finance, Jul 31 2026). Pub 15-T's Step 1(g) for Single stays
+/// $8,600, so the annual table starts at $16,600 - $8,600 = $8,000.
+///
+/// Estimated: California PIT (DE 44 Method B). The EDD tables weren't
+/// reachable when this was written; reported 2027 standard deduction is
+/// $5,900 (2026: $5,706, i.e. +3.4%), so the 2026 thresholds are indexed by
+/// the same factor. Check against your first 2027 paystub: the paystub
+/// review recomputes California withholding and will show any difference.
+pub fn tables_2027() -> TaxTables {
     let mut t = tables_2026();
     t.year = 2027;
     t.verified = false;
+    t.provisional_note = "2027: federal, Social Security, Medicare, SDI (1.4%) and minimum wage ($17.40) use the official figures. California income-tax withholding is estimated (2026 tables indexed 3.4%) until checked against EDD's 2027 DE 44; it may be off by a few dollars per check.".into();
+    t.fed_single_brackets = fed_brackets(8_000.0, &[(12_800.0, 0.10), (52_025.0, 0.12), (109_125.0, 0.22), (208_325.0, 0.24), (264_550.0, 0.32), (661_375.0, 0.35)], 0.37);
+    t.ss_wage_base = 192_300.0;
     t.ca_sdi_rate = 0.014;
     t.ca_min_wage = 17.40;
+    let k = 5_900.0 / 5_706.0;
+    let idx = |v: f64| (v * k).round();
+    t.ca_standard_deduction_single = 5_900.0;
+    t.ca_low_income_exemption_single = idx(18_896.0);
+    t.ca_allowance_credit = (168.30 * k * 10.0).round() / 10.0;
+    let rows: Vec<(f64, f64)> = [
+        (0.0, 0.011), (11_079.0, 0.022), (26_264.0, 0.044), (41_452.0, 0.066), (57_542.0, 0.088),
+        (72_724.0, 0.1023), (371_479.0, 0.1133), (445_771.0, 0.1243), (742_953.0, 0.1353),
+    ].iter().map(|&(o, r)| (idx(o), r)).chain(std::iter::once((1_000_000.0, 0.1463))).collect();
+    t.ca_single_brackets = ca_brackets(&rows);
     t
+}
+
+/// Pub 15-T annual table from the tax brackets: thresholds are shifted by
+/// (standard deduction - Step 1(g)); `tops` are (bracket top of taxable income, rate).
+fn fed_brackets(shift: f64, tops: &[(f64, f64)], top_rate: f64) -> Vec<Bracket> {
+    let mut out = vec![b(0.0, 0.0, 0.0)];
+    let mut lower = 0.0;
+    let mut base = 0.0;
+    for &(top, rate) in tops {
+        out.push(b(shift + lower, round2(base), rate));
+        base += (top - lower) * rate;
+        lower = top;
+    }
+    out.push(b(shift + lower, round2(base), top_rate));
+    out
 }
 
 pub fn tables_for_year(year: i32) -> TaxTables {
@@ -115,12 +157,15 @@ pub fn tables_for_year(year: i32) -> TaxTables {
             if year < 2026 {
                 t.verified = false;
                 t.year = year;
+                t.provisional_note = format!("{year}: using 2026 tables. Figures for {year} may differ.");
             }
             t
         }
+        2027 => tables_2027(),
         _ => {
-            let mut t = tables_2027_provisional();
+            let mut t = tables_2027();
             t.year = year;
+            t.provisional_note = format!("{year}: official withholding tables aren't loaded yet; using 2027 figures. Estimates may be off by a few dollars.");
             t
         }
     }
@@ -234,4 +279,48 @@ pub fn withhold(t: &TaxTables, i: &WithholdingInputs) -> Withholding {
     let ca_sdi = round2(g * t.ca_sdi_rate);
 
     Withholding { federal, social_security, medicare, california, ca_sdi }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn fed_2026_table_rebuilds_from_brackets() {
+        // the hand-entered 2026 Pub 15-T table equals the one derived from the tax brackets
+        let derived = fed_brackets(7_500.0, &[(12_400.0, 0.10), (50_400.0, 0.12), (105_700.0, 0.22), (201_775.0, 0.24), (256_225.0, 0.32), (640_600.0, 0.35)], 0.37);
+        let t = tables_2026();
+        assert_eq!(derived.len(), t.fed_single_brackets.len());
+        for (a, b) in derived.iter().zip(&t.fed_single_brackets) {
+            assert!((a.over - b.over).abs() < 0.005 && (a.base - b.base).abs() < 0.005 && a.rate == b.rate, "{a:?} vs {b:?}");
+        }
+    }
+
+    #[test]
+    fn tables_2027_official_parts() {
+        let t = tables_for_year(2027);
+        assert_eq!(t.ss_wage_base, 192_300.0);
+        assert_eq!(t.ca_sdi_rate, 0.014);
+        assert_eq!(t.ca_min_wage, 17.40);
+        assert!(!t.verified && !t.provisional_note.is_empty());
+        let f = &t.fed_single_brackets;
+        assert_eq!((f[1].over, f[1].base, f[1].rate), (8_000.0, 0.0, 0.10));
+        assert_eq!((f[2].over, f[2].base), (20_800.0, 1_280.0));
+        assert_eq!((f[3].over, f[3].base), (60_025.0, 5_987.0));
+        assert_eq!((f[4].over, f[4].base), (117_125.0, 18_549.0));
+        // $2,000 biweekly, Single: annual 52,000 - 8,600 = 43,400 -> 1,280 + 12% x 22,600 = 3,992 -> 153.54
+        let w = withhold(&t, &WithholdingInputs { gross: 2_000.0, periods_per_year: 26.0, ytd_ss_wages: 0.0, ytd_medicare_wages: 0.0, ca_allowances: 0, fed_extra_per_period: 0.0, ca_extra_per_period: 0.0 });
+        assert_eq!(w.federal, 153.54);
+        assert_eq!(w.ca_sdi, 28.0);
+        assert_eq!(w.social_security, 124.0);
+        assert_eq!(w.medicare, 29.0);
+    }
+
+    #[test]
+    fn ss_cap_and_additional_medicare() {
+        let t = tables_2026();
+        let w = withhold(&t, &WithholdingInputs { gross: 3_000.0, periods_per_year: 26.0, ytd_ss_wages: 183_500.0, ytd_medicare_wages: 199_000.0, ca_allowances: 0, fed_extra_per_period: 0.0, ca_extra_per_period: 0.0 });
+        assert_eq!(w.social_security, 62.0); // only $1,000 left under the cap
+        assert_eq!(w.medicare, round2(3_000.0 * 0.0145 + 2_000.0 * 0.009));
+    }
 }

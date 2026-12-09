@@ -131,3 +131,5 @@ table.cmp.acc td { text-align: left; } table.cmp.acc th { text-align: left; }
 .check-row { display: flex; align-items: center; gap: 10px; margin: 6px 0; }
 .check-row input { display: inline-block; width: 20px; height: 20px; margin: 0; flex: none; }
 #exportDlg .btnrow, #cmpDlg .btnrow { flex-wrap: wrap; }
+.owed { margin: 10px 0 2px; padding: 10px 12px; border-radius: 12px; background: #fdecea; color: #8a1c13; }
+.check .amt { font-weight: 700; white-space: nowrap; }
