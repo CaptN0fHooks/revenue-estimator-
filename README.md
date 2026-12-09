@@ -43,7 +43,7 @@ California W/H (S/0) and CA SDI. See `cargo test -p wage_core` (`paystub_*` test
 | Rest breaks | Shows how many paid 10-min breaks you were due |
 | Premium pay | You can add the meal/rest premium hours you were paid (1 h of pay each) |
 | Paid sick leave | 1 h per 30 h worked, added to the balance from your last stub |
-| Tips | Declared cash tips are taxed through payroll and subtracted from the check, as on your stub |
+| Tips | Declared cash tips are taxed through payroll and subtracted from the check, as on your stub. Card tips (entered at clock-out) are taxed and paid in the check. |
 | Withholding | Federal Pub 15-T (Single), CA DE 44 Method B (S/0), SS 6.2% to $184,500, Medicare 1.45% (+0.9% over $200k), CA SDI 1.3% (no cap) |
 | Local | Huntington Beach and Orange County have no local income tax and no local minimum wage. The state minimum ($16.90 in 2026, $17.40 in 2027) is checked. |
 | Federal 2025–2028 deductions | Shows the "qualified overtime" amount (half-time premium on hours over 40/week; California daily OT doesn't count). It's a filing-time deduction and doesn't change withholding. |
@@ -73,7 +73,28 @@ Rust engine (`core/src/paystub.rs`) then checks:
 Uploaded files are copied to the PC under `%APPDATA%\RevenueEstimator\paystubs\`. The review is
 an automated checklist, not a lawyer or CPA.
 
-Not automatic: reporting-time pay, split-shift premium and missed rest breaks. Add any of these
+**Estimate vs. actual:** at the top of the Paychecks tab. Each day you log clock in/out, tips and
+your slips. On payday you upload the stub (*Upload payday stub*). The app adds up every logged day
+in that pay period (Tue–Mon, paid the Friday after) and lines it up with the stub:
+
+* **Totals:** your estimated take-home vs. the actual check, with what makes up the difference
+  (gross, taxes, cash tips taken back out)
+* **Segment by segment:** regular, OT and DT hours and pay, total hours, meal/rest premiums,
+  cash and card tips, sick hours, each tax and net. Green is a match, yellow is small
+  (rounding, under $2 or 1%), red is worth asking about.
+* **Items accounted for:** each item in your log and whether it shows up on the stub
+* **Auditor flags:** red and yellow flags a restaurant payroll auditor would raise. These cover
+  unpaid hours or rounding (LC 1194/1197), missing daily OT/DT (510), the wrong OT rate, card tips
+  not paid (351), a tip pool that includes a supervisor (351), missed meal premiums (226.7),
+  split-shift and reporting-time pay (Wage Order 5), and deductions for shortages, walkouts,
+  breakage, uniforms or meals (Wage Order 5 §§8–10, LC 221/224/2802). Tax differences that are
+  explained by a gross difference are noted, not flagged.
+* **Daily estimates:** every day that went into the estimate, with 🧾/⏱ marking the days you
+  attached a checkout or clock-out slip
+
+The current period's card shows the running estimate until you upload that period's stub.
+
+Not added to the estimate automatically: reporting-time pay, split-shift premium and missed rest breaks. The comparison flags likely cases. Add any of these
 as premium hours on the shift.
 
 Daily take-home is attributed marginally. Each day's taxes are how much that day added to the

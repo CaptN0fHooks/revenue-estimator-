@@ -55,6 +55,10 @@ pub struct Shift {
     /// Cash tips you declare to payroll for this shift.
     #[serde(default)]
     pub tips: f64,
+    /// Credit-card (charged) tips paid to you through payroll for this shift.
+    /// Taxed like wages and, unlike cash tips, included in the check.
+    #[serde(default)]
+    pub card_tips: f64,
     /// Meal/rest premium hours paid for this shift (1 h of pay each).
     #[serde(default)]
     pub premium_hours: f64,
@@ -138,6 +142,8 @@ pub struct Money {
     pub wages: f64,
     pub premiums: f64,
     pub tips: f64,
+    /// Credit-card tips paid through payroll.
+    pub card_tips: f64,
     /// Taxable gross (wages, premiums and tips), as on the paystub.
     pub gross: f64,
     pub withholding: Withholding,
@@ -160,6 +166,7 @@ impl Money {
         self.wages += o.wages;
         self.premiums += o.premiums;
         self.tips += o.tips;
+        self.card_tips += o.card_tips;
         self.gross += o.gross;
         self.withholding = self.withholding.add(&o.withholding);
         self.taxes += o.taxes;
@@ -176,7 +183,7 @@ impl Money {
             *v = (*v * 100.0).round() / 100.0;
         }
         for v in [
-            &mut self.wages, &mut self.premiums, &mut self.tips, &mut self.gross,
+            &mut self.wages, &mut self.premiums, &mut self.tips, &mut self.card_tips, &mut self.gross,
             &mut self.taxes, &mut self.net_check, &mut self.take_home,
             &mut self.fed_qualified_ot_premium,
         ] {
@@ -334,12 +341,14 @@ pub fn compute(settings: &Settings, shifts: &[Shift], now: NaiveDateTime) -> Rep
 
     // ---- group work intervals by workday (the date you clocked in)
     let mut by_day: BTreeMap<NaiveDate, (Vec<(NaiveDateTime, NaiveDateTime)>, f64, f64, bool)> = BTreeMap::new();
+    let mut card_by_day: BTreeMap<NaiveDate, f64> = BTreeMap::new();
     let mut clocked_in = false;
     let mut on_break = false;
     for s in shifts.iter().filter(|s| !s.deleted) {
         let e = by_day.entry(s.clock_in.date()).or_default();
         e.0.extend(work_intervals(s, now));
         e.1 += s.tips;
+        *card_by_day.entry(s.clock_in.date()).or_default() += s.card_tips;
         e.2 += s.premium_hours;
         if s.clock_out.is_none() {
             e.3 = true;
@@ -357,6 +366,7 @@ pub fn compute(settings: &Settings, shifts: &[Shift], now: NaiveDateTime) -> Rep
         ot: f64,
         dt: f64,
         tips: f64,
+        card: f64,
         prem_h: f64,
         in_progress: bool,
         seventh: bool,
@@ -402,7 +412,7 @@ pub fn compute(settings: &Settings, shifts: &[Shift], now: NaiveDateTime) -> Rep
             let flsa_after = (week_total - 40.0_f64).max(0.0);
             let (rest, flags) = break_flags(iv, h);
             days.insert(*d, DayWork {
-                hours: h, reg, ot, dt, tips: *tips, prem_h: *prem, in_progress: *inprog,
+                hours: h, reg, ot, dt, tips: *tips, card: card_by_day.get(d).copied().unwrap_or(0.0), prem_h: *prem, in_progress: *inprog,
                 seventh, rest, flags,
                 flsa_ot_premium: (flsa_after - flsa_before) * 0.5 * rate,
             });
@@ -451,7 +461,7 @@ pub fn compute(settings: &Settings, shifts: &[Shift], now: NaiveDateTime) -> Rep
             let w = &days[d];
             let wages = w.reg * rate + w.ot * rate * 1.5 + w.dt * rate * 2.0;
             let premiums = w.prem_h * rate;
-            let gross = wages + premiums + w.tips;
+            let gross = wages + premiums + w.tips + w.card;
             cum_gross += gross;
             let wh = withhold(&tables, &WithholdingInputs {
                 gross: round2(cum_gross),
@@ -473,6 +483,7 @@ pub fn compute(settings: &Settings, shifts: &[Shift], now: NaiveDateTime) -> Rep
                 wages,
                 premiums,
                 tips: w.tips,
+                card_tips: w.card,
                 gross,
                 withholding: day_wh,
                 taxes,
@@ -605,6 +616,14 @@ pub fn review_paystub_json(stub: &str, settings: &str, shifts: &str, records: &s
     serde_json::to_string(&paystub::review(&p, &s, &sh, &r)).map_err(|e| e.to_string())
 }
 
+/// Estimate (your logged days) vs actual (the stub), segment by segment.
+pub fn compare_paystub_json(stub: &str, settings: &str, shifts: &str) -> Result<String, String> {
+    let p: paystub::Paystub = serde_json::from_str(stub).map_err(|e| format!("stub: {e}"))?;
+    let s: Settings = serde_json::from_str(settings).map_err(|e| format!("settings: {e}"))?;
+    let sh: Vec<Shift> = serde_json::from_str(shifts).map_err(|e| format!("shifts: {e}"))?;
+    serde_json::to_string(&paystub::compare(&p, &s, &sh)).map_err(|e| e.to_string())
+}
+
 /// JSON entry point used by the WebAssembly build.
 pub fn compute_json(settings: &str, shifts: &str, now: &str) -> Result<String, String> {
     let s: Settings = serde_json::from_str(settings).map_err(|e| format!("settings: {e}"))?;
@@ -630,6 +649,7 @@ mod tests {
             clock_out: Some(dt(b)),
             breaks: meal.map(|(x, y)| vec![Break { start: dt(x), end: Some(dt(y)) }]).unwrap_or_default(),
             tips: 0.0,
+            card_tips: 0.0,
             premium_hours: 0.0,
             note: String::new(),
             photos: vec![],
@@ -751,6 +771,17 @@ mod tests {
         assert_eq!(m.gross, 138.0);
         assert_eq!(m.net_check, round2(138.0 - m.taxes - 50.0));
         assert_eq!(m.take_home, round2(138.0 - m.taxes));
+    }
+
+    #[test]
+    fn card_tips_taxed_and_paid_in_check() {
+        let mut s = shift("a", "2026-12-01 09:00", "2026-12-01 13:00", None);
+        s.tips = 20.0;
+        s.card_tips = 60.0;
+        let r = compute(&Settings::default(), &[s], dt("2026-12-02 00:00"));
+        let m = &r.days[0].money;
+        assert_eq!(m.gross, 88.0 + 20.0 + 60.0);
+        assert_eq!(m.net_check, round2(168.0 - m.taxes - 20.0)); // card tips stay in the check
     }
 
     #[test]

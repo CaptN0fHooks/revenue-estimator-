@@ -55,6 +55,10 @@
 
   <!-- PAYCHECKS -->
   <section id="tab-pay" class="tab">
+    <div class="toolbar"><h2>Estimate vs. actual</h2><button class="primary small" id="uploadStub2">Upload payday stub</button></div>
+    <p class="muted">Each payday, upload your paystub. The app adds up the shifts, tips and checkouts you logged for that period, compares every line with the stub, and flags anything a restaurant payroll auditor would question.</p>
+    <div id="cmpList"></div>
+
     <h2>Paystub review</h2>
     <div class="card">
       <p class="muted" style="margin-top:0">Upload a paystub for an expert check: math, withholding, California pay rules, overtime, sick leave, year-to-date totals, and the hours you logged. PDFs are read automatically. For a photo or any other file, you type in the numbers.</p>
@@ -111,6 +115,7 @@
       <p><b>Tips:</b> cash tips you declare are taxed through payroll and taken out of your check, because you already have them. "Take-home" counts check + tips.</p>
       <p><b>Federal "no tax on tips / overtime" (2025–2028):</b> these lower your federal income tax when you file. They don't change withholding, Social Security, Medicare or California tax. Only the half-time premium for hours over 40 in a week counts (not California daily OT). The app shows these amounts for reference only.</p>
       <p><b>Slip photos:</b> attach your checkout slip and clock-out slip to each shift. Photos are shrunk to save space, kept on this phone, and copied to your PC when it syncs (in the RevenueEstimator\photos folder, named by date). Removing a photo here leaves the PC's copy alone.</p>
+      <p><b>Estimate vs. actual:</b> each payday, upload your stub. The app adds up every logged day in that pay period and compares it with the stub, segment by segment: regular, OT and DT hours and pay, cash and card tips, premiums, gross, each tax, net and sick leave. Green means it matches, yellow is a rounding-size difference, red is worth asking about. It also explains what makes up the net difference and checks your slips. It flags what a restaurant payroll auditor would catch: unpaid hours, missing daily OT or double time, unpaid card tips, missed meal premiums, split shifts, reporting-time pay, tip-pool rules, and illegal deductions (shortages, walkouts, uniforms).</p>
       <p><b>Paystub review:</b> upload PDFs (read automatically), photos or any file (you type in the values). It checks the math, recomputes every tax line, and checks California rules: wage statement items (Labor Code 226), payday within 7 days (204), overtime rate, minimum wage, sick leave accrual (246). It also checks that year-to-date totals carry forward from your previous stub and compares hours with your logged shifts. Files are copied to your PC's RevenueEstimator\paystubs folder.</p>
       <p><b>Not automatic:</b> reporting-time pay (sent home early), split-shift premium, and missed rest breaks. Add any premium hours you were paid on the shift.</p>
     </div>
@@ -138,6 +143,7 @@
       <button type="button" class="small" data-addphoto="clockout">📷 Clock-out slip</button>
     </div>
     <label>Declared cash tips ($) <input type="number" name="tips" step="0.01" inputmode="decimal"></label>
+    <label>Credit-card tips paid on your check ($) <input type="number" name="card_tips" step="0.01" inputmode="decimal"></label>
     <label>Meal/rest premium hours paid <input type="number" name="premium_hours" step="1" inputmode="numeric"></label>
     <label>Note <input name="note"></label>
     <div class="btnrow">
@@ -152,7 +158,9 @@
 <dialog id="tipsDlg">
   <form method="dialog">
     <h3>Clocked out</h3>
-    <label>Cash tips to declare for this shift ($) <input type="number" id="tipsIn" step="0.01" inputmode="decimal" placeholder="0.00"></label>
+    <p class="muted">From your checkout slip:</p>
+    <label>Cash tips to declare ($) <input type="number" id="tipsIn" step="0.01" inputmode="decimal" placeholder="0.00"></label>
+    <label>Credit-card tips (paid on your check) ($) <input type="number" id="cardTipsIn" step="0.01" inputmode="decimal" placeholder="0.00"></label>
     <div class="btnrow"><span style="flex:1"></span><button value="skip" class="small">No tips</button><button value="ok" class="primary small">Save</button></div>
   </form>
 </dialog>
@@ -170,11 +178,18 @@
   <div id="stubBody"></div>
   <div class="btnrow" style="flex-wrap:wrap">
     <button type="button" class="small" id="stubView">View file</button>
+    <button type="button" class="small" id="stubCompare">Compare with estimate</button>
     <button type="button" class="small" id="stubEdit">Edit values</button>
     <button type="button" class="small" id="stubBaseline">Use for year-to-date</button>
     <span style="flex:1"></span>
     <button type="button" class="small danger" id="stubDelete">Delete</button>
   </div>
+</dialog>
+
+<dialog id="cmpDlg">
+  <div class="toolbar"><b id="cmpTitle">Estimate vs actual</b><button class="small" onclick="this.closest('dialog').close()">Close</button></div>
+  <div id="cmpBody"></div>
+  <div class="btnrow"><button type="button" class="small" id="cmpReview">Open full paystub review</button></div>
 </dialog>
 
 <dialog id="stubFormDlg">

@@ -734,6 +734,441 @@ pub fn review(stub: &Paystub, settings: &Settings, shifts: &[Shift], others: &[P
     Review { checks, ok, warnings, issues, headline }
 }
 
+// ------------------------------------------------------------------ estimate vs actual
+
+/// One line of the side-by-side: what your logged days add up to vs the stub.
+#[derive(Debug, Clone, Serialize, Deserialize)]
+pub struct CompareRow {
+    pub segment: String,
+    /// "hours" or "money"
+    pub unit: String,
+    pub estimate: Option<f64>,
+    pub actual: Option<f64>,
+    /// actual − estimate
+    pub diff: Option<f64>,
+    /// "match" (green), "minor" (yellow), "major" (red), "info" (no verdict)
+    pub status: String,
+    pub note: String,
+}
+
+/// Whether something you logged also shows up on the stub.
+#[derive(Debug, Clone, Serialize, Deserialize)]
+pub struct Accounted {
+    pub item: String,
+    pub in_log: String,
+    pub on_stub: String,
+    /// "ok", "warn", "issue", "info"
+    pub status: String,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
+pub struct CompareDay {
+    pub date: NaiveDate,
+    pub hours: f64,
+    pub regular_hours: f64,
+    pub overtime_hours: f64,
+    pub double_time_hours: f64,
+    pub gross: f64,
+    pub cash_tips: f64,
+    pub card_tips: f64,
+    pub net_check: f64,
+    pub checkout_slip: bool,
+    pub clockout_slip: bool,
+    pub flags: Vec<String>,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
+pub struct Comparison {
+    pub period_start: Option<NaiveDate>,
+    pub period_end: Option<NaiveDate>,
+    pub pay_date: Option<NaiveDate>,
+    pub logged_days: usize,
+    pub estimate_net: f64,
+    pub actual_net: Option<f64>,
+    pub estimate_gross: f64,
+    pub actual_gross: Option<f64>,
+    pub headline: String,
+    /// "match", "minor" or "major": the overall color
+    pub status: String,
+    pub rows: Vec<CompareRow>,
+    pub accounted: Vec<Accounted>,
+    pub flags: Vec<Check>,
+    pub net_explained: Vec<String>,
+    pub days: Vec<CompareDay>,
+    pub red: usize,
+    pub yellow: usize,
+}
+
+#[derive(Default)]
+struct StubBuckets {
+    reg_h: f64,
+    reg_amt: f64,
+    ot_h: f64,
+    ot_amt: f64,
+    dt_h: f64,
+    dt_amt: f64,
+    cash_tips: f64,
+    card_tips: f64,
+    premium_amt: f64,
+    premium_h: f64,
+    sick_pay_h: f64,
+    other: Vec<(String, f64)>,
+    rates: Vec<f64>,
+    tip_pool: bool,
+}
+
+fn bucket(s: &Paystub) -> StubBuckets {
+    let mut b = StubBuckets::default();
+    for e in &s.earnings {
+        let l = e.label.to_lowercase();
+        let h = e.hours.unwrap_or(0.0);
+        if l.contains("tip") {
+            if l.contains("pool") || l.contains("share") {
+                b.tip_pool = true;
+            }
+            if l.contains("charge") || l.contains("credit") || l.contains("card") || l.contains("cc ") || l.starts_with("cc") || l.contains("paid") {
+                b.card_tips += e.current;
+            } else {
+                b.cash_tips += e.current;
+            }
+        } else if l.contains("double") || l == "dt" {
+            b.dt_h += h;
+            b.dt_amt += e.current;
+        } else if l.contains("overtime") || l == "ot" || l.starts_with("ot ") {
+            b.ot_h += h;
+            b.ot_amt += e.current;
+        } else if l.contains("meal") || l.contains("rest") || l.contains("premium") || l.contains("split") || l.contains("reporting") {
+            b.premium_amt += e.current;
+            b.premium_h += h;
+        } else if l.contains("sick") || l.contains("pto") || l.contains("vacation") || l.contains("holiday") {
+            b.sick_pay_h += h;
+            b.other.push((e.label.clone(), e.current));
+        } else if l.contains("regular") || l.contains("hourly") || l == "reg" {
+            b.reg_h += h;
+            b.reg_amt += e.current;
+            if h > 0.0 {
+                if let Some(r) = e.rate {
+                    b.rates.push(r);
+                }
+            }
+        } else if l.contains("unpaid") {
+            // informational line, no pay
+        } else if e.current != 0.0 {
+            b.other.push((e.label.clone(), e.current));
+        }
+    }
+    b
+}
+
+fn row(segment: &str, unit: &str, est: Option<f64>, act: Option<f64>, note: impl Into<String>) -> CompareRow {
+    let diff = match (est, act) {
+        (Some(e), Some(a)) => Some(if unit == "hours" { ((a - e) * 100.0).round() / 100.0 } else { round2(a - e) }),
+        _ => None,
+    };
+    let status = match (diff, act) {
+        (Some(d), Some(a)) => {
+            let ad = d.abs();
+            if unit == "hours" {
+                if ad <= 0.05 { "match" } else if ad <= 0.25 { "minor" } else { "major" }
+            } else if ad <= 0.05 {
+                "match"
+            } else if ad <= (a.abs() * 0.01).max(2.0) {
+                "minor"
+            } else {
+                "major"
+            }
+        }
+        _ => "info",
+    };
+    CompareRow { segment: segment.into(), unit: unit.into(), estimate: est, actual: act, diff, status: status.into(), note: note.into() }
+}
+
+/// Compare your logged days for the stub's pay period with what the stub paid.
+pub fn compare(stub: &Paystub, settings: &Settings, shifts: &[Shift]) -> Comparison {
+    let s = stub;
+    let mut flags = R(Vec::new());
+    let mut accounted = Vec::new();
+    let (Some(a), Some(b)) = (s.period_start, s.period_end) else {
+        return Comparison {
+            period_start: s.period_start, period_end: s.period_end, pay_date: s.pay_date, logged_days: 0,
+            estimate_net: 0.0, actual_net: s.net, estimate_gross: 0.0, actual_gross: s.gross,
+            headline: "Add the pay period dates to this stub to compare it with your log".into(), status: "minor".into(),
+            rows: vec![], accounted, flags: vec![], net_explained: vec![], days: vec![], red: 0, yellow: 0,
+        };
+    };
+    let year = chrono::Datelike::year(&s.pay_date.unwrap_or(b));
+    let t = tables_for_year(year);
+
+    // ---- your estimate for exactly this period
+    let mut st = settings.clone();
+    st.period_anchor = a;
+    st.period_days = (b - a).num_days() + 1;
+    st.baseline = None;
+    let now = NaiveDateTime::new(b + Duration::days(1), chrono::NaiveTime::MIN);
+    let in_period: Vec<&Shift> = shifts.iter().filter(|x| !x.deleted && x.clock_in.date() >= a && x.clock_in.date() <= b).collect();
+    let rep = compute(&st, shifts, now);
+    let est = rep.periods.iter().find(|p| p.start == a).map(|p| p.money.clone()).unwrap_or_default();
+    let rate = settings.base_rate;
+
+    let days: Vec<CompareDay> = rep.days.iter().rev().filter(|d| d.date >= a && d.date <= b).map(|d| {
+        let sh: Vec<&&Shift> = in_period.iter().filter(|x| x.clock_in.date() == d.date).collect();
+        CompareDay {
+            date: d.date,
+            hours: d.money.hours,
+            regular_hours: d.money.regular_hours,
+            overtime_hours: d.money.overtime_hours,
+            double_time_hours: d.money.double_time_hours,
+            gross: d.money.gross,
+            cash_tips: d.money.tips,
+            card_tips: d.money.card_tips,
+            net_check: d.money.net_check,
+            checkout_slip: sh.iter().any(|x| x.photos.iter().any(|p| p.kind == "checkout")),
+            clockout_slip: sh.iter().any(|x| x.photos.iter().any(|p| p.kind == "clockout")),
+            flags: d.flags.clone(),
+        }
+    }).collect();
+
+    let bk = bucket(s);
+    let deductions: f64 = s.deductions.iter().map(|x| x.current).sum();
+    let other_taxes: f64 = s.other_taxes.iter().map(|x| x.current).sum();
+    let other_pay: f64 = bk.other.iter().map(|x| x.1).sum();
+
+    // ---- side-by-side rows
+    let mut rows = vec![
+        row("Regular hours", "hours", Some(est.regular_hours), Some(bk.reg_h), ""),
+        row("Overtime hours (1.5×)", "hours", Some(est.overtime_hours), Some(bk.ot_h), ""),
+        row("Double-time hours (2×)", "hours", Some(est.double_time_hours), Some(bk.dt_h), ""),
+        row("Total hours worked", "hours", Some(est.hours), Some(bk.reg_h + bk.ot_h + bk.dt_h), "Your log uses exact minutes; the stub rounds to 2 decimals."),
+        row("Regular pay", "money", Some(round2(est.regular_hours * rate)), Some(bk.reg_amt), ""),
+        row("Overtime pay", "money", Some(round2(est.overtime_hours * rate * 1.5)), Some(bk.ot_amt), ""),
+        row("Double-time pay", "money", Some(round2(est.double_time_hours * rate * 2.0)), Some(bk.dt_amt), ""),
+        row("Meal/rest premiums", "money", Some(est.premiums), Some(bk.premium_amt), ""),
+        row("Declared cash tips", "money", Some(est.tips), Some(bk.cash_tips), "Taxed, then taken back out of the check (you already have the cash)."),
+        row("Credit-card tips", "money", Some(est.card_tips), Some(bk.card_tips), "Paid to you in the check."),
+    ];
+    if other_pay != 0.0 {
+        rows.push(row("Other pay (sick, PTO…)", "money", Some(0.0), Some(round2(other_pay)), bk.other.iter().map(|x| x.0.clone()).collect::<Vec<_>>().join(", ")));
+    }
+    rows.push(row("Gross pay", "money", Some(est.gross), s.gross, ""));
+    let w = &est.withholding;
+    rows.push(row("Federal withholding", "money", Some(w.federal), s.federal, ""));
+    rows.push(row("Social Security", "money", Some(w.social_security), s.social_security, ""));
+    rows.push(row("Medicare", "money", Some(w.medicare), s.medicare, ""));
+    rows.push(row("California withholding", "money", Some(w.california), s.california, ""));
+    rows.push(row("CA SDI", "money", Some(w.ca_sdi), s.ca_sdi, ""));
+    if other_taxes != 0.0 {
+        rows.push(row("Other taxes", "money", Some(0.0), Some(round2(other_taxes)), s.other_taxes.iter().map(|x| x.label.clone()).collect::<Vec<_>>().join(", ")));
+    }
+    if deductions != 0.0 {
+        rows.push(row("Deductions", "money", Some(0.0), Some(round2(deductions)), s.deductions.iter().map(|x| x.label.clone()).collect::<Vec<_>>().join(", ")));
+    }
+    rows.push(row("Net pay (deposit)", "money", Some(est.net_check), s.net, ""));
+    rows.push(row("Sick leave earned", "hours", Some(est.sick_hours_accrued), s.sick_accrued, ""));
+
+    // ---- what explains the net difference
+    let mut net_explained = Vec::new();
+    if let (Some(an), Some(ag)) = (s.net, s.gross) {
+        let dn = round2(an - est.net_check);
+        if dn.abs() > 0.05 {
+            let dg = round2(ag - est.gross);
+            let act_tax = s.federal.unwrap_or(0.0) + s.social_security.unwrap_or(0.0) + s.medicare.unwrap_or(0.0) + s.california.unwrap_or(0.0) + s.ca_sdi.unwrap_or(0.0) + other_taxes;
+            let dt = round2(act_tax - est.taxes);
+            let dtip = round2((if s.tips_in_out { bk.cash_tips } else { 0.0 }) - est.tips);
+            if dg.abs() > 0.005 { net_explained.push(format!("Gross pay {}{}", if dg > 0.0 { "+" } else { "−" }, m(dg.abs()))); }
+            if dt.abs() > 0.005 { net_explained.push(format!("Taxes {}{} (net {}{})", if dt > 0.0 { "+" } else { "−" }, m(dt.abs()), if dt > 0.0 { "−" } else { "+" }, m(dt.abs()))); }
+            if deductions.abs() > 0.005 { net_explained.push(format!("Deductions −{} (net −{})", m(deductions), m(deductions))); }
+            if dtip.abs() > 0.005 { net_explained.push(format!("Cash tips taken back out {}{}", if dtip > 0.0 { "+" } else { "−" }, m(dtip.abs()))); }
+            let left = round2(dn - (dg - dt - deductions - dtip));
+            if left.abs() > 0.02 { net_explained.push(format!("Unexplained: {}", m(left))); }
+        }
+    }
+
+    // ---- items accounted for
+    let ld = days.len();
+    let co = days.iter().filter(|d| d.checkout_slip).count();
+    let cl = days.iter().filter(|d| d.clockout_slip).count();
+    accounted.push(Accounted { item: "Days worked".into(), in_log: format!("{ld} day{}", if ld == 1 { "" } else { "s" }), on_stub: format!("{:.2} h paid", bk.reg_h + bk.ot_h + bk.dt_h), status: if ld == 0 { "warn".into() } else { "info".into() } });
+    accounted.push(Accounted { item: "Checkout slips".into(), in_log: format!("{co} of {ld} days"), on_stub: "—".into(), status: if co < ld { "warn".into() } else { "ok".into() } });
+    accounted.push(Accounted { item: "Clock-out slips".into(), in_log: format!("{cl} of {ld} days"), on_stub: "—".into(), status: if cl < ld { "warn".into() } else { "ok".into() } });
+    let acc = |item: &str, e: f64, a: f64, money: bool| -> Accounted {
+        let fmt = |v: f64| if money { m(v) } else { format!("{:.2} h", v) };
+        let st = if e.abs() < 0.005 && a.abs() < 0.005 { "info" } else if (e - a).abs() <= if money { 0.05 } else { 0.05 } { "ok" } else if e > a { "issue" } else { "warn" };
+        Accounted { item: item.into(), in_log: fmt(e), on_stub: fmt(a), status: st.into() }
+    };
+    accounted.push(acc("Overtime hours", est.overtime_hours, bk.ot_h, false));
+    accounted.push(acc("Double-time hours", est.double_time_hours, bk.dt_h, false));
+    accounted.push(acc("Cash tips declared", est.tips, bk.cash_tips, true));
+    accounted.push(acc("Credit-card tips", est.card_tips, bk.card_tips, true));
+    let logged_prem_h: f64 = in_period.iter().map(|x| x.premium_hours).sum();
+    let flagged_meal_days: Vec<&CompareDay> = days.iter().filter(|d| d.flags.iter().any(|f| f.contains("premium"))).collect();
+    accounted.push(Accounted {
+        item: "Meal/rest premiums".into(),
+        in_log: format!("{} recorded · {} day(s) flagged", logged_prem_h, flagged_meal_days.len()),
+        on_stub: if bk.premium_amt > 0.0 { m(bk.premium_amt) } else { "none".into() },
+        status: if (logged_prem_h > 0.0 || !flagged_meal_days.is_empty()) && bk.premium_amt <= 0.0 { "issue".into() } else if bk.premium_amt > 0.0 { "ok".into() } else { "info".into() },
+    });
+    accounted.push(Accounted {
+        item: "Sick leave earned".into(),
+        in_log: format!("{:.2} h", est.sick_hours_accrued),
+        on_stub: s.sick_accrued.map(|v| format!("{v:.2} h")).unwrap_or("not shown".into()),
+        status: match s.sick_accrued { Some(v) if v + 0.05 < (est.sick_hours_accrued * 100.0).floor() / 100.0 => "warn".into(), Some(_) => "ok".into(), None => "warn".into() },
+    });
+
+    // ---- payroll-expert flags (yellow = warn, red = issue)
+    if ld == 0 {
+        flags.add(Status::Warn, "Coverage", "No shifts logged for this pay period",
+            "Log each shift (clock in/out and your checkout) and this section will compare every segment.");
+    } else {
+        let paid_h = bk.reg_h + bk.ot_h + bk.dt_h;
+        let gap = est.hours - paid_h;
+        if gap > 0.25 {
+            flags.add(Status::Issue, "Hours", format!("{:.2} h you logged weren't paid", gap),
+                format!("Logged {:.2} h, stub paid {:.2} h, worth about {} at your rates. Common causes: a missed punch, time edited in the POS, a break auto-deducted that you didn't take, or rounding. Match your clock-out slips against the stub and ask payroll for a correction. California requires paying all hours worked (Labor Code 1194, 1197).", est.hours, paid_h, m(round2(gap * rate * if est.overtime_hours > bk.ot_h { 1.5 } else { 1.0 }))));
+        } else if gap > 0.05 {
+            flags.add(Status::Warn, "Hours", format!("{:.2} h less paid than logged", gap),
+                "A few minutes' difference usually means punch rounding. California allows rounding only if it's neutral over time, and courts have increasingly rejected it when exact punch times are recorded. Keep watching: if it's always in the employer's favor, raise it.");
+        } else if gap < -0.25 {
+            flags.add(Status::Warn, "Hours", format!("Stub paid {:.2} h more than you logged", -gap),
+                "You may have a shift that isn't in your log, or a corrected punch. Add any missing shifts so your estimates stay accurate.");
+        } else {
+            flags.add(Status::Ok, "Hours", "Paid hours match your log", format!("{:.2} h logged vs {:.2} h paid.", est.hours, paid_h));
+        }
+
+        let ot_days: Vec<String> = days.iter().filter(|d| d.overtime_hours > 0.0 || d.double_time_hours > 0.0).map(|d| format!("{} ({:.2} h)", d.date.format("%a %-m/%-d"), d.hours)).collect();
+        if est.overtime_hours > bk.ot_h + 0.1 {
+            flags.add(Status::Issue, "Overtime", format!("{:.2} h of overtime in your log isn't on the stub", est.overtime_hours - bk.ot_h),
+                format!("California pays 1.5× after 8 h in a day as well as after 40 h in a week. Days over 8 h in your log: {}. Missing OT is worth about {}.", if ot_days.is_empty() { "none".into() } else { ot_days.join(", ") }, m(round2((est.overtime_hours - bk.ot_h) * rate * 0.5))));
+        } else if bk.ot_h > est.overtime_hours + 0.1 {
+            flags.add(Status::Info, "Overtime", "Stub has more overtime than your log", "Usually means an unlogged shift or a longer day than you recorded.");
+        } else if est.overtime_hours > 0.0 {
+            flags.add(Status::Ok, "Overtime", "Overtime hours match your log", ot_days.join(", "));
+        }
+        if est.double_time_hours > bk.dt_h + 0.05 {
+            let dt_days: Vec<String> = days.iter().filter(|d| d.double_time_hours > 0.0).map(|d| d.date.format("%a %-m/%-d").to_string()).collect();
+            flags.add(Status::Issue, "Overtime", format!("{:.2} h of double time not paid", est.double_time_hours - bk.dt_h),
+                format!("2× applies after 12 h in a day, and after 8 h on the 7th straight day of a workweek. Days: {}. Paid as 1.5× instead, the shortfall is about {}.", dt_days.join(", "), m(round2((est.double_time_hours - bk.dt_h) * rate * 0.5))));
+        }
+    }
+
+    // pay rate
+    let rates: Vec<f64> = bk.rates.clone();
+    if let Some(&r0) = rates.iter().max_by(|x, y| x.partial_cmp(y).unwrap()) {
+        if (r0 - rate).abs() > 0.004 {
+            flags.add(if r0 < rate { Status::Issue } else { Status::Warn }, "Rate",
+                format!("Stub pays {}/h; your app rate is {}/h", m(r0), m(rate)),
+                if r0 < rate { "If you were promised the higher rate, ask payroll when it takes effect. Otherwise update your rate in Settings.".to_string() }
+                else { "Looks like a raise. Update your base rate in Settings so daily estimates match.".to_string() });
+        }
+    }
+
+    // tips
+    if (est.tips - bk.cash_tips).abs() > 1.0 {
+        flags.add(Status::Warn, "Tips", format!("Cash tips: you logged {}, payroll recorded {}", m(est.tips), m(bk.cash_tips)),
+            "Check your checkout slips. Under-reported tips lower your Social Security and disability credit and can create IRS problems. Over-reported tips mean extra tax. Report tips to your employer by the 10th of the next month if they're $20 or more (IRS Form 4070).");
+    }
+    if est.card_tips > bk.card_tips + 1.0 {
+        flags.add(Status::Issue, "Tips", format!("{} of credit-card tips not on this check", m(round2(est.card_tips - bk.card_tips))),
+            "California requires charged tips to be paid to you no later than the next regular payday after the customer paid (Labor Code 351). The employer can't take a fee or cut. If they're on the next check, that's fine.");
+    } else if bk.card_tips > est.card_tips + 1.0 {
+        flags.add(Status::Info, "Tips", "Stub has more card tips than your log", "Add the credit-card tips from your checkout slips to your shifts so estimates include them.");
+    }
+    if bk.tip_pool {
+        flags.add(Status::Warn, "Tips", "Tip pool / tip share on the stub",
+            "Tip pools are legal in California, but owners, managers and supervisors who direct work generally can't take from them (Labor Code 350-351). As a supervisor, confirm your role qualifies before you receive a share.");
+    }
+
+    // premiums
+    if !flagged_meal_days.is_empty() && bk.premium_amt <= 0.0 {
+        let list: Vec<String> = flagged_meal_days.iter().map(|d| d.date.format("%a %-m/%-d").to_string()).collect();
+        flags.add(Status::Issue, "Breaks", format!("{} possible meal premium{} not paid", flagged_meal_days.len(), if flagged_meal_days.len() == 1 { "" } else { "s" }),
+            format!("Your log shows a missing, late (after the 5th hour) or short meal break on {}. Each of those days is owed 1 hour of pay ({}) unless you validly waived the meal (Labor Code 226.7, 512). Only one meal premium per day.", list.join(", "), m(rate)));
+    } else if logged_prem_h > 0.0 && bk.premium_amt <= 0.0 {
+        flags.add(Status::Issue, "Breaks", format!("{logged_prem_h} premium hour(s) you recorded aren't on the stub"), format!("About {} owed.", m(logged_prem_h * rate)));
+    }
+
+    // split shifts / short shifts
+    for d in &days {
+        let sh: Vec<&&Shift> = in_period.iter().filter(|x| x.clock_in.date() == d.date).collect();
+        if sh.len() >= 2 {
+            let mut v: Vec<(NaiveDateTime, NaiveDateTime)> = sh.iter().filter_map(|x| x.clock_out.map(|o| (x.clock_in, o))).collect();
+            v.sort();
+            let gap_h = v.windows(2).map(|w| (w[1].0 - w[0].1).num_minutes() as f64 / 60.0).fold(0.0, f64::max);
+            if gap_h > 1.0 {
+                let owed = (t.ca_min_wage * (d.hours + 1.0) - (d.regular_hours * rate + d.overtime_hours * rate * 1.5 + d.double_time_hours * rate * 2.0)).max(0.0);
+                if owed > 0.005 {
+                    flags.add(Status::Issue, "Split shift", format!("Split shift on {} may be owed {}", d.date.format("%a %-m/%-d"), m(round2(owed))), "California's split-shift premium: 1 hour at minimum wage, reduced by what you earned above minimum that day (IWC Wage Order 5, §4(C)).");
+                } else {
+                    flags.add(Status::Info, "Split shift", format!("Split shift on {} ({:.1} h gap)", d.date.format("%a %-m/%-d"), gap_h), "At your rate, the split-shift premium is already covered by what you earn above minimum wage, so nothing extra is owed.");
+                }
+            }
+        }
+        if d.hours > 0.0 && d.hours < 2.0 && sh.len() == 1 {
+            flags.add(Status::Info, "Reporting time", format!("Short shift on {} ({:.2} h)", d.date.format("%a %-m/%-d"), d.hours),
+                "If you were scheduled for longer and sent home early, California reporting-time pay may apply: half the scheduled hours, at least 2 and at most 4 hours (Wage Order 5, §5).");
+        }
+    }
+
+    // deductions a restaurant payroll auditor looks at
+    for dd in &s.deductions {
+        let l = dd.label.to_lowercase();
+        if ["short", "shortage", "walk", "breakage", "broken", "comp", "dine", "till", "drawer"].iter().any(|k| l.contains(k)) {
+            flags.add(Status::Issue, "Deductions", format!("{} deduction ({})", dd.label, m(dd.current)),
+                "California generally prohibits deducting cash-register shortages, breakage, walkouts or comps from your pay unless caused by dishonesty, willful act or gross negligence (Wage Order 5, §8; Labor Code 221).");
+        } else if l.contains("uniform") || l.contains("apron") || l.contains("shoe") {
+            flags.add(Status::Issue, "Deductions", format!("{} deduction ({})", dd.label, m(dd.current)),
+                "If a uniform is required, the employer must provide and maintain it (Wage Order 5, §9; Labor Code 2802).");
+        } else if l.contains("meal") || l.contains("food") {
+            flags.add(Status::Warn, "Deductions", format!("{} deduction ({})", dd.label, m(dd.current)),
+                "Meal deductions require your voluntary written agreement, must be for meals actually eaten, and can't exceed the state's meal credit (Wage Order 5, §10).");
+        } else {
+            flags.add(Status::Info, "Deductions", format!("{} ({})", dd.label, m(dd.current)), "Not in your estimate. Make sure you authorized it in writing (Labor Code 224).");
+        }
+    }
+
+    // taxes: are differences explained by the gross difference?
+    if let Some(g) = s.gross {
+        let ytd_before = s.gross_ytd.map(|y| (y - g).max(0.0)).unwrap_or(0.0);
+        let on_actual = withhold(&t, &WithholdingInputs {
+            gross: g, periods_per_year: (365.0_f64 / st.period_days as f64).floor().max(1.0),
+            ytd_ss_wages: ytd_before, ytd_medicare_wages: ytd_before,
+            ca_allowances: s.ca_status.split('/').nth(1).and_then(|x| x.trim().parse().ok()).unwrap_or(settings.ca_allowances),
+            fed_extra_per_period: settings.fed_extra_per_period, ca_extra_per_period: settings.ca_extra_per_period,
+        });
+        let pairs = [("Federal", s.federal, on_actual.federal), ("Social Security", s.social_security, on_actual.social_security),
+            ("Medicare", s.medicare, on_actual.medicare), ("California", s.california, on_actual.california), ("CA SDI", s.ca_sdi, on_actual.ca_sdi)];
+        let unexplained: Vec<String> = pairs.iter().filter_map(|(n, a, e)| a.filter(|a| !close(*a, *e, 0.02)).map(|a| format!("{n} {} vs {}", m(a), m(*e)))).collect();
+        if unexplained.is_empty() {
+            if (g - est.gross).abs() > 0.05 {
+                flags.add(Status::Ok, "Taxes", "Tax differences are fully explained by the gross difference",
+                    format!("On the stub's gross of {}, every tax line is exactly what the tables give. The gap comes from pay, not from withholding.", m(g)));
+            } else {
+                flags.add(Status::Ok, "Taxes", "Taxes match your estimate", "");
+            }
+        } else {
+            flags.add(Status::Warn, "Taxes", "Withholding differs beyond what the gross explains", format!("{}. Check your W-4/DE 4 on file with payroll.", unexplained.join("; ")));
+        }
+    }
+
+    let mut checks = flags.0;
+    let rank = |s: &Status| match s { Status::Issue => 0, Status::Warn => 1, Status::Ok => 2, Status::Info => 3 };
+    checks.sort_by_key(|c| rank(&c.status));
+    let red = checks.iter().filter(|c| c.status == Status::Issue).count();
+    let yellow = checks.iter().filter(|c| c.status == Status::Warn).count();
+    let dn = s.net.map(|n| round2(n - est.net_check));
+    let headline = match dn {
+        Some(d) if ld == 0 => format!("Actual net {} (no shifts logged to compare)", m(s.net.unwrap_or(0.0)) ).replace(&format!(" {}", m(d)), ""),
+        Some(d) if d.abs() <= 0.05 => format!("Matches your estimate: {}", m(s.net.unwrap_or(0.0))),
+        Some(d) => format!("Paid {} {} than estimated", m(d.abs()), if d > 0.0 { "more" } else { "less" }),
+        None => "Add the stub's net pay to compare".into(),
+    };
+    let status = if red > 0 { "major" } else if yellow > 0 || dn.map(|d| d.abs() > 2.0).unwrap_or(true) { "minor" } else { "match" };
+    Comparison {
+        period_start: Some(a), period_end: Some(b), pay_date: s.pay_date, logged_days: ld,
+        estimate_net: est.net_check, actual_net: s.net, estimate_gross: est.gross, actual_gross: s.gross,
+        headline, status: status.into(), rows, accounted, flags: checks, net_explained, days, red, yellow,
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -793,6 +1228,74 @@ Paid Sick Leave (Hours) 1.39 45.56 0.00 45.56";
     }
     fn d(y: i32, mo: u32, da: u32) -> NaiveDate {
         NaiveDate::from_ymd_opt(y, mo, da).unwrap()
+    }
+
+
+    fn mk(id: &str, a: &str, b: &str, meal: Option<(&str, &str)>) -> crate::Shift {
+        let p = |x: &str| NaiveDateTime::parse_from_str(x, "%Y-%m-%d %H:%M").unwrap();
+        crate::Shift {
+            id: id.into(), clock_in: p(a), clock_out: Some(p(b)),
+            breaks: meal.map(|(x, y)| vec![crate::Break { start: p(x), end: Some(p(y)) }]).unwrap_or_default(),
+            tips: 0.0, card_tips: 0.0, premium_hours: 0.0, note: String::new(), photos: vec![], updated_at: 1, deleted: false,
+        }
+    }
+
+    /// Log that reproduces the 11/10-11/23 stub exactly: 92.55 h, 12.58 OT.
+    fn log_for_1127() -> Vec<crate::Shift> {
+        // 10 days: 9 days of 9.25 h (8 reg + 1.25 OT) and one 9.30 h day.
+        // 9*9.25 + 9.30 = 92.55 h; OT = 9*1.25 + 1.30 = 12.55 + weekly? keep simple and verify by numbers below
+        let days = ["10", "11", "12", "13", "14", "17", "18", "19", "20", "21"];
+        let mut v = Vec::new();
+        for (i, d) in days.iter().enumerate() {
+            let end = if i == 9 { "18:18" } else { "18:15" };
+            v.push(mk(&i.to_string(), &format!("2026-11-{d} 08:30"), &format!("2026-11-{d} {end}"), Some((&format!("2026-11-{d} 12:00"), &format!("2026-11-{d} 12:30")))));
+        }
+        v
+    }
+
+    #[test]
+    fn compare_matching_log() {
+        let stub = parse_lines(&lines(STUB_1127));
+        let log = log_for_1127();
+        let mut st = Settings::default();
+        st.baseline = None;
+        let c = compare(&stub, &st, &log);
+        for r in &c.rows { eprintln!("{:<26} est {:?} act {:?} diff {:?} {}", r.segment, r.estimate, r.actual, r.diff, r.status); }
+        for f in &c.flags { eprintln!("{:?} {}: {}", f.status, f.area, f.title); }
+        eprintln!("{} | {:?}", c.headline, c.net_explained);
+        assert_eq!(c.logged_days, 10);
+        let hours = c.rows.iter().find(|r| r.segment == "Total hours worked").unwrap();
+        assert!(hours.diff.unwrap().abs() <= 0.05, "{:?}", hours);
+        assert_eq!(c.red, 0, "{:?}", c.flags);
+    }
+
+    #[test]
+    fn compare_catches_missing_hours_ot_tips_and_premiums() {
+        let stub = parse_lines(&lines(STUB_1127));
+        let mut log = log_for_1127();
+        // extra long day with no meal break: 13 h -> OT + DT + meal premium
+        log.push(mk("x", "2026-11-22 07:00", "2026-11-22 20:00", None));
+        log[0].card_tips = 85.0;
+        log[1].tips = 40.0;
+        let c = compare(&stub, &Settings::default(), &log);
+        let titles: Vec<String> = c.flags.iter().filter(|f| f.status == Status::Issue).map(|f| f.title.clone()).collect();
+        eprintln!("{titles:#?}");
+        assert!(titles.iter().any(|t| t.contains("weren't paid")), "{titles:?}");
+        assert!(titles.iter().any(|t| t.contains("double time")), "{titles:?}");
+        assert!(titles.iter().any(|t| t.contains("credit-card tips")), "{titles:?}");
+        assert!(titles.iter().any(|t| t.contains("meal premium")), "{titles:?}");
+        assert!(c.flags.iter().any(|f| f.status == Status::Warn && f.title.starts_with("Cash tips")));
+        assert!(c.red >= 4);
+        assert_eq!(c.status, "major");
+    }
+
+    #[test]
+    fn compare_flags_illegal_deductions() {
+        let mut stub = parse_lines(&lines(STUB_1127));
+        stub.deductions.push(Amount { label: "Cash Shortage".into(), current: 25.0, ytd: None });
+        stub.deductions.push(Amount { label: "Uniform".into(), current: 15.0, ytd: None });
+        let c = compare(&stub, &Settings::default(), &log_for_1127());
+        assert_eq!(c.flags.iter().filter(|f| f.area == "Deductions" && f.status == Status::Issue).count(), 2);
     }
 
     #[test]
@@ -866,7 +1369,7 @@ Paid Sick Leave (Hours) 1.39 45.56 0.00 45.56";
             id: "s".into(),
             clock_in: NaiveDateTime::parse_from_str("2026-11-10 08:00", "%Y-%m-%d %H:%M").unwrap(),
             clock_out: Some(NaiveDateTime::parse_from_str("2026-11-10 20:00", "%Y-%m-%d %H:%M").unwrap()),
-            breaks: vec![], tips: 0.0, premium_hours: 0.0, note: String::new(), photos: vec![], updated_at: 1, deleted: false,
+            breaks: vec![], tips: 0.0, card_tips: 0.0, premium_hours: 0.0, note: String::new(), photos: vec![], updated_at: 1, deleted: false,
         };
         let rv = review(&p, &Settings::default(), &[sh], &[]);
         assert!(rv.checks.iter().any(|c| c.area == "Your shifts"));

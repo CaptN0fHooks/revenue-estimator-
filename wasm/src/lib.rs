@@ -33,6 +33,12 @@ pub fn review_paystub(stub: &str, settings: &str, shifts: &str, records: &str) -
     wage_core::review_paystub_json(stub, settings, shifts, records).map_err(|e| JsValue::from_str(&e))
 }
 
+/// Estimate vs actual for one paystub -> Comparison JSON.
+#[wasm_bindgen]
+pub fn compare_paystub(stub: &str, settings: &str, shifts: &str) -> Result<String, JsValue> {
+    wage_core::compare_paystub_json(stub, settings, shifts).map_err(|e| JsValue::from_str(&e))
+}
+
 /// Merge two JSON paystub-record lists (newest edit wins).
 #[wasm_bindgen]
 pub fn merge_paystubs(a: &str, b: &str) -> Result<String, JsValue> {

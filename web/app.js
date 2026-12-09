@@ -1,7 +1,7 @@
 // Revenue Estimator: phone + desktop UI.
 // All pay and tax math runs in Rust (compiled to WebAssembly). This file only
 // stores shifts, draws the screen, and syncs with the PC.
-import init, { compute, default_settings, merge, parse_paystub, review_paystub, merge_paystubs } from '/pkg/wage_wasm.js';
+import init, { compute, default_settings, merge, parse_paystub, review_paystub, merge_paystubs, compare_paystub } from '/pkg/wage_wasm.js';
 
 const $ = s => document.querySelector(s);
 const IS_DESKTOP = ['localhost', '127.0.0.1'].includes(location.hostname);
@@ -75,10 +75,13 @@ function clockOut() {
   const now = localISO();
   s.breaks.forEach(b => { if (!b.end) b.end = now; });
   s.clock_out = now; touch(s); changed();
-  const d = $('#tipsDlg'); $('#tipsIn').value = '';
+  const d = $('#tipsDlg'); $('#tipsIn').value = ''; $('#cardTipsIn').value = '';
   d.onclose = () => {
-    const v = parseFloat($('#tipsIn').value);
-    if (d.returnValue === 'ok' && v > 0) { s.tips = Math.round(v * 100) / 100; touch(s); changed(); }
+    const v = parseFloat($('#tipsIn').value), c = parseFloat($('#cardTipsIn').value);
+    if (d.returnValue !== 'ok') return;
+    if (v > 0) s.tips = Math.round(v * 100) / 100;
+    if (c > 0) s.card_tips = Math.round(c * 100) / 100;
+    if (v > 0 || c > 0) { touch(s); changed(); }
   };
   d.showModal();
 }
@@ -301,7 +304,10 @@ async function uploadPaystub() {
   await photoPut({ id: fileId, blob, uploaded: false, kind: 'paystub' });
   const rec = { id: uuid(), file_id: fileId, file_name: name, mime, stub, added_at: Date.now(), updated_at: Date.now(), deleted: false };
   paystubs.push(rec); savePaystubs(); renderStubs(); scheduleSync();
-  if (readOk) openStub(rec.id);
+  if (readOk) {
+    const hasLog = shifts.some(x => !x.deleted && stub.period_start && x.clock_in.slice(0, 10) >= stub.period_start && x.clock_in.slice(0, 10) <= stub.period_end);
+    hasLog ? openCompare(rec.id) : openStub(rec.id);
+  }
   else {
     if (isPdf) alert("Couldn't read the numbers from this PDF (it may be a scan). Type in the main numbers from the stub.");
     editStub(rec.id);
@@ -319,6 +325,7 @@ function renderStubs() {
       <div class="m">${st.net != null ? 'Net ' + money(st.net) : ''}${st.gross != null ? ' · gross ' + money(st.gross) : ''}${rec.file_name ? ' · ' + esc(rec.file_name) : ''}</div>
       ${rv ? `<div class="badge ${cls}">${ICON[cls] || ''} ${esc(rv.headline)}</div>` : ''}</span><span>›</span></button>`;
   }).join('') || '<p class="muted">No paystubs uploaded yet.</p>';
+  renderCompare();
 }
 
 function openStub(id) {
@@ -353,6 +360,7 @@ function openStub(id) {
     }
   };
   $('#stubEdit').onclick = () => { d.close(); editStub(id); };
+  $('#stubCompare').onclick = () => { d.close(); openCompare(id); };
   const latest = paystubs.filter(x => !x.deleted && x.stub.pay_date).sort((a, b) => b.stub.pay_date.localeCompare(a.stub.pay_date))[0];
   $('#stubBaseline').style.display = latest && latest.id === id && st.period_end && st.gross_ytd != null ? '' : 'none';
   $('#stubBaseline').onclick = () => {
@@ -420,6 +428,69 @@ function editStub(id) {
   d.returnValue = ''; d.showModal();
 }
 
+// ------------------------------------------------------------ estimate vs actual
+// Your logged days for a pay period, added up, vs the paystub you uploaded for it.
+function compareOf(rec) {
+  try { return JSON.parse(compare_paystub(JSON.stringify(rec.stub), JSON.stringify(settings), JSON.stringify(shifts))); }
+  catch (e) { console.error(e); return null; }
+}
+const DOT = { match: 'ok', minor: 'warn', major: 'issue', info: 'info' };
+const signed = (v, unit) => v == null ? '—' : '<span class="nw">' + (v > 0 ? '+' : v < 0 ? '−' : '') + (unit === 'hours' ? Math.abs(v).toFixed(2) + ' h' : money(Math.abs(v))) + '</span>';
+const fmtV = (v, unit) => v == null ? '—' : unit === 'hours' ? v.toFixed(2) + ' h' : money(v);
+
+function renderCompare() {
+  const stubs = paystubs.filter(x => !x.deleted && x.stub.period_start && x.stub.period_end)
+    .sort((a, b) => (b.stub.pay_date || '').localeCompare(a.stub.pay_date || ''));
+  // the period you're in now (no stub yet)
+  const r = report;
+  const cur = `<div class="card cmpcard pending"><div class="toolbar"><b>Current period ${fmtDate(r.period.start, { month: 'numeric', day: 'numeric' })}–${fmtDate(r.period.end, { month: 'numeric', day: 'numeric' })}</b><span class="muted">payday ${fmtDate(r.period_pay_date, { month: 'short', day: 'numeric' })}</span></div>
+    <div class="vs"><div><span class="k">Estimated so far</span><b>${money(r.period.money.net_check)}</b></div><div><span class="k">Actual</span><b class="muted">upload stub on payday</b></div></div>
+    <div class="m muted">${hm(r.period.money.hours)} h logged · gross ${money(r.period.money.gross)}</div></div>`;
+  $('#cmpList').innerHTML = cur + stubs.map(rec => {
+    const c = compareOf(rec); if (!c) return '';
+    const cls = DOT[c.status];
+    const d = c.actual_net != null ? c.actual_net - c.estimate_net : null;
+    return `<button class="card cmpcard shift" data-cmp="${rec.id}"><span style="flex:1">
+      <div class="toolbar"><b>${fmtDate(c.period_start, { month: 'numeric', day: 'numeric' })}–${fmtDate(c.period_end, { month: 'numeric', day: 'numeric' })}</b><span class="muted">paid ${c.pay_date ? fmtDate(c.pay_date, { month: 'short', day: 'numeric' }) : '?'}</span></div>
+      <div class="vs"><div><span class="k">Estimated</span><b>${money(c.estimate_net)}</b></div><div><span class="k">Actual</span><b>${c.actual_net != null ? money(c.actual_net) : '—'}</b></div><div><span class="k">Difference</span><b class="d ${cls}">${d == null ? '—' : signed(Math.round(d * 100) / 100, 'money')}</b></div></div>
+      <div class="badge ${cls}">${{ ok: '✓', warn: '!', issue: '✕', info: 'ℹ' }[cls]} ${esc(c.headline)}${c.red ? ` · ${c.red} red` : ''}${c.yellow ? ` · ${c.yellow} yellow` : ''}</div>
+      </span><span>›</span></button>`;
+  }).join('');
+}
+
+function openCompare(id) {
+  const rec = paystubs.find(x => x.id === id); if (!rec) return;
+  const c = compareOf(rec); if (!c) return;
+  const cls = DOT[c.status];
+  $('#cmpTitle').textContent = `Estimate vs actual · ${fmtDate(c.period_start, { month: 'numeric', day: 'numeric' })}–${fmtDate(c.period_end, { month: 'numeric', day: 'numeric' })}`;
+  const d = c.actual_net != null ? Math.round((c.actual_net - c.estimate_net) * 100) / 100 : null;
+  const sections = [];
+  sections.push(`<div class="badge big ${cls}">${{ ok: '✓', warn: '!', issue: '✕', info: 'ℹ' }[cls]} ${esc(c.headline)}</div>
+    <div class="vs big"><div><span class="k">Your estimate (${c.logged_days} day${c.logged_days === 1 ? '' : 's'} logged)</span><b>${money(c.estimate_net)}</b><span class="k">gross ${money(c.estimate_gross)}</span></div>
+    <div><span class="k">Actual paystub</span><b>${c.actual_net != null ? money(c.actual_net) : '—'}</b><span class="k">gross ${c.actual_gross != null ? money(c.actual_gross) : '—'}</span></div>
+    <div><span class="k">Difference</span><b class="d ${cls}">${signed(d, 'money')}</b></div></div>`);
+  if (c.net_explained.length) sections.push(`<div class="explain"><b>What makes up the difference</b><ul>${c.net_explained.map(x => `<li>${esc(x)}</li>`).join('')}</ul></div>`);
+  sections.push(`<h3>Flags a payroll auditor would notice</h3>` + (c.flags.length ? c.flags.map(f => `<div class="check ${f.status}"><span class="ic">${ICON[f.status]}</span><div>
+      <div class="ct"><span class="area">${esc(f.area)}</span> ${esc(f.title)}</div>${f.detail ? `<div class="cd">${esc(f.detail)}</div>` : ''}</div></div>`).join('') : '<p class="muted">None.</p>'));
+  sections.push(`<h3>Segment by segment</h3><div class="tablewrap"><table class="cmp"><thead><tr><th></th><th>Estimate</th><th>Actual</th><th>Diff</th></tr></thead><tbody>
+    ${c.rows.map(r => `<tr class="${r.segment === 'Gross pay' || r.segment.startsWith('Net pay') ? 'total' : ''}"><td><span class="dot ${DOT[r.status]}"></span>${esc(r.segment)}${r.note ? `<div class="cd">${esc(r.note)}</div>` : ''}</td>
+      <td>${fmtV(r.estimate, r.unit)}</td><td>${fmtV(r.actual, r.unit)}</td><td class="d ${DOT[r.status]}">${r.status === 'match' ? '✓' : signed(r.diff, r.unit)}</td></tr>`).join('')}
+    </tbody></table></div><p class="muted small-text">Green = matches · yellow = small (rounding-size) difference · red = worth checking.</p>`);
+  sections.push(`<h3>Items accounted for</h3><table class="cmp acc"><thead><tr><th></th><th>Your log</th><th>Stub</th></tr></thead><tbody>
+    ${c.accounted.map(a => `<tr><td><span class="dot ${a.status}"></span>${esc(a.item)}</td><td>${esc(a.in_log)}</td><td>${esc(a.on_stub)}</td></tr>`).join('')}</tbody></table>`);
+  sections.push(`<h3>Your daily estimates (they add up to the estimate)</h3>` + (c.days.length ? `<div class="tablewrap"><table class="cmp days"><thead><tr><th>Day</th><th>Hours</th><th>OT/DT</th><th>Tips</th><th>Gross</th><th>Slips</th></tr></thead><tbody>
+    ${c.days.map(x => `<tr><td>${fmtDate(x.date, { weekday: 'short', month: 'numeric', day: 'numeric' })}${x.flags.length ? ' <span class="dot warn" title="' + esc(x.flags.join(' ')) + '"></span>' : ''}</td><td>${x.hours.toFixed(2)}</td>
+      <td>${x.overtime_hours || x.double_time_hours ? x.overtime_hours.toFixed(2) + (x.double_time_hours ? ' / ' + x.double_time_hours.toFixed(2) : '') : '—'}</td>
+      <td>${x.cash_tips + x.card_tips ? money(x.cash_tips + x.card_tips) : '—'}</td><td>${money(x.gross)}</td>
+      <td>${x.checkout_slip ? '🧾' : '<span class="muted">–</span>'}${x.clockout_slip ? '⏱' : '<span class="muted">–</span>'}</td></tr>`).join('')}
+    <tr class="total"><td>Total</td><td>${c.days.reduce((a, x) => a + x.hours, 0).toFixed(2)}</td><td></td><td>${money(c.days.reduce((a, x) => a + x.cash_tips + x.card_tips, 0))}</td><td>${money(c.estimate_gross)}</td><td></td></tr>
+    </tbody></table></div><p class="muted small-text">🧾 checkout slip · ⏱ clock-out slip photo attached. Keep both for every day: they're your proof if hours or tips are short.</p>` : '<p class="muted">No shifts logged in this period.</p>'));
+  sections.push(`<p class="muted small-text">Automated comparison using California law (Labor Code, IWC Wage Order 5 for restaurants) and the IRS/EDD tables. It isn't legal or tax advice. For red flags, ask payroll first and bring your slips. The California Labor Commissioner handles unpaid-wage claims.</p>`);
+  $('#cmpBody').innerHTML = sections.join('');
+  $('#cmpReview').onclick = () => { $('#cmpDlg').close(); openStub(id); };
+  $('#cmpDlg').showModal();
+}
+
 // ------------------------------------------------------------ render
 function render() {
   recompute(); if (!report) return;
@@ -446,7 +517,8 @@ function renderToday() {
   if (t.regular_hours) parts.push(`${hm(t.regular_hours)} reg @ $${settings.base_rate.toFixed(2)}`);
   if (t.overtime_hours) parts.push(`${hm(t.overtime_hours)} OT @ $${(settings.base_rate * 1.5).toFixed(2)}`);
   if (t.double_time_hours) parts.push(`${hm(t.double_time_hours)} DT @ $${(settings.base_rate * 2).toFixed(2)}`);
-  if (t.tips) parts.push(`${money(t.tips)} tips`);
+  if (t.tips) parts.push(`${money(t.tips)} cash tips`);
+  if (t.card_tips) parts.push(`${money(t.card_tips)} card tips`);
   const s = openShift();
   if (s) parts.unshift(`In at ${fmtTime(s.clock_in)}`);
   $('#heroBreakdown').textContent = parts.join(' · ');
@@ -503,7 +575,7 @@ function renderShifts() {
       byDay[d].sort((a, b) => a.clock_in < b.clock_in ? -1 : 1).map(s => {
         const brk = s.breaks.length ? ` · ${s.breaks.length} meal` : '';
         return `<button class="card shift" data-edit="${s.id}"><span><span class="t">${fmtTime(s.clock_in)} – ${s.clock_out ? fmtTime(s.clock_out) : 'now'}</span>
-          <div class="m">${info ? hm(info.money.hours) + ' h' : ''}${brk}${s.tips ? ' · ' + money(s.tips) + ' tips' : ''}${s.premium_hours ? ' · ' + s.premium_hours + ' premium h' : ''}${s.note ? ' · ' + esc(s.note) : ''}${(s.photos || []).length ? ' · 📷 ' + s.photos.length : ''}</div></span><span>›</span></button>`;
+          <div class="m">${info ? hm(info.money.hours) + ' h' : ''}${brk}${s.tips ? ' · ' + money(s.tips) + ' cash tips' : ''}${s.card_tips ? ' · ' + money(s.card_tips) + ' card tips' : ''}${s.premium_hours ? ' · ' + s.premium_hours + ' premium h' : ''}${s.note ? ' · ' + esc(s.note) : ''}${(s.photos || []).length ? ' · 📷 ' + s.photos.length : ''}</div></span><span>›</span></button>`;
       }).join('') + (info && info.flags.length ? info.flags.map(f => `<div class="flag">${esc(f)}</div>`).join('') : '');
   }).join('') : `<p class="muted">No shifts yet. Clock in on the Today tab, or add past shifts here. Tip: add your shifts since your last paystub (${settings.baseline ? fmtDate(settings.baseline.as_of) : ''}) so the pay period total is right.</p>`;
 }
@@ -553,7 +625,7 @@ function editShift(id) {
   const f = $('#dlgForm'), d = $('#dlg');
   $('#dlgTitle').textContent = existing ? 'Edit shift' : 'Add shift';
   f.clock_in.value = toInput(s.clock_in); f.clock_out.value = toInput(s.clock_out);
-  f.tips.value = s.tips || ''; f.premium_hours.value = s.premium_hours || ''; f.note.value = s.note || '';
+  f.tips.value = s.tips || ''; f.card_tips.value = s.card_tips || ''; f.premium_hours.value = s.premium_hours || ''; f.note.value = s.note || '';
   const box = $('#dlgBreaks'); box.innerHTML = '';
   s.breaks.forEach(b => box.appendChild(breakRow(b)));
   if (!existing) {
@@ -599,6 +671,7 @@ function editShift(id) {
     s.breaks = [...box.querySelectorAll('.brkrow')].map(r => ({ start: fromInput(r.querySelector('.bs').value), end: fromInput(r.querySelector('.be').value) }))
       .filter(b => b.start);
     s.tips = Math.max(0, parseFloat(f.tips.value) || 0);
+    s.card_tips = Math.max(0, parseFloat(f.card_tips.value) || 0);
     s.premium_hours = Math.max(0, parseFloat(f.premium_hours.value) || 0);
     s.note = f.note.value.trim();
     if (!s.clock_out && shifts.some(x => !x.deleted && !x.clock_out && x.id !== s.id)) { alert('Another shift is still clocked in.'); return; }
@@ -726,6 +799,8 @@ async function boot() {
   $('#saveCode').onclick = () => { LS.set('code', $('#code').value.trim().toUpperCase()); sync(); };
   $('#syncBtn').onclick = sync;
   $('#uploadStub').onclick = uploadPaystub;
+  $('#uploadStub2').onclick = uploadPaystub;
+  $('#cmpList').onclick = e => { const id = e.target.closest('[data-cmp]')?.dataset.cmp; if (id) openCompare(id); };
   $('#stubList').onclick = e => { const id = e.target.closest('[data-stub]')?.dataset.stub; if (id) openStub(id); };
   $('#openStubs').onclick = e => { e.preventDefault(); fetch('/api/open-photos?which=paystubs', { method: 'POST' }); };
 
