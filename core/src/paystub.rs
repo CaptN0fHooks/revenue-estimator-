@@ -350,6 +350,19 @@ pub struct Check {
     pub area: String,
     pub title: String,
     pub detail: String,
+    /// Neutral, payroll-facing wording for the exported report (empty = use title/detail).
+    #[serde(default, skip_serializing_if = "String::is_empty")]
+    pub payroll_title: String,
+    #[serde(default, skip_serializing_if = "String::is_empty")]
+    pub payroll_detail: String,
+}
+
+impl Check {
+    /// Set the wording used in the report for the accounting department.
+    fn pay(&mut self, title: impl Into<String>, detail: impl Into<String>) {
+        self.payroll_title = title.into();
+        self.payroll_detail = detail.into();
+    }
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
@@ -366,7 +379,7 @@ fn close(a: f64, b: f64, tol: f64) -> bool {
 }
 
 /// $1,234.56
-fn m(v: f64) -> String {
+pub(crate) fn m(v: f64) -> String {
     let s = format!("{:.2}", v.abs());
     let (int, dec) = s.split_once('.').unwrap_or((&s, "00"));
     let mut out = String::new();
@@ -381,8 +394,9 @@ fn m(v: f64) -> String {
 
 struct R(Vec<Check>);
 impl R {
-    fn add(&mut self, status: Status, area: &str, title: impl Into<String>, detail: impl Into<String>) {
-        self.0.push(Check { status, area: area.into(), title: title.into(), detail: detail.into() });
+    fn add(&mut self, status: Status, area: &str, title: impl Into<String>, detail: impl Into<String>) -> &mut Check {
+        self.0.push(Check { status, area: area.into(), title: title.into(), detail: detail.into(), payroll_title: String::new(), payroll_detail: String::new() });
+        self.0.last_mut().unwrap()
     }
 }
 
@@ -775,6 +789,35 @@ pub struct CompareDay {
     pub checkout_slip: bool,
     pub clockout_slip: bool,
     pub flags: Vec<String>,
+    /// Punch times, one entry per shift: "10:02 AM–7:30 PM (meal 2:00–2:30 PM)".
+    #[serde(default)]
+    pub punches: Vec<String>,
+    /// Unpaid break minutes that day.
+    #[serde(default)]
+    pub break_minutes: f64,
+}
+
+fn clock(t: NaiveDateTime) -> String {
+    t.format("%-I:%M %p").to_string()
+}
+
+/// "12:00–12:30 PM" (one AM/PM when both ends share it).
+fn span(a: NaiveDateTime, b: Option<NaiveDateTime>) -> String {
+    match b {
+        Some(b) if a.format("%p").to_string() == b.format("%p").to_string() => format!("{}–{}", a.format("%-I:%M"), clock(b)),
+        Some(b) => format!("{}–{}", clock(a), clock(b)),
+        None => format!("{}–open", clock(a)),
+    }
+}
+
+/// "8:30 AM–6:15 PM" plus a second line "break 12:00–12:30 PM" when there were breaks.
+fn punch_text(x: &Shift) -> String {
+    let mut s = format!("{}–{}", clock(x.clock_in), x.clock_out.map(clock).unwrap_or_else(|| "open".into()));
+    let br: Vec<String> = x.breaks.iter().map(|b| span(b.start, b.end)).collect();
+    if !br.is_empty() {
+        s.push_str(&format!("\nbreak {}", br.join(", ")));
+    }
+    s
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
@@ -925,6 +968,8 @@ pub fn compare(stub: &Paystub, settings: &Settings, shifts: &[Shift]) -> Compari
             checkout_slip: sh.iter().any(|x| x.photos.iter().any(|p| p.kind == "checkout")),
             clockout_slip: sh.iter().any(|x| x.photos.iter().any(|p| p.kind == "clockout")),
             flags: d.flags.clone(),
+            punches: { let mut v = sh.clone(); v.sort_by_key(|x| x.clock_in); v.iter().map(|x| punch_text(x)).collect() },
+            break_minutes: sh.iter().flat_map(|x| x.breaks.iter()).filter_map(|b| b.end.map(|e| (e - b.start).num_minutes() as f64)).sum(),
         }
     }).collect();
 
@@ -938,13 +983,13 @@ pub fn compare(stub: &Paystub, settings: &Settings, shifts: &[Shift]) -> Compari
         row("Regular hours", "hours", Some(est.regular_hours), Some(bk.reg_h), ""),
         row("Overtime hours (1.5×)", "hours", Some(est.overtime_hours), Some(bk.ot_h), ""),
         row("Double-time hours (2×)", "hours", Some(est.double_time_hours), Some(bk.dt_h), ""),
-        row("Total hours worked", "hours", Some(est.hours), Some(bk.reg_h + bk.ot_h + bk.dt_h), "Your log uses exact minutes; the stub rounds to 2 decimals."),
+        row("Total hours worked", "hours", Some(est.hours), Some(bk.reg_h + bk.ot_h + bk.dt_h), "The log uses exact punch minutes; stub hours are rounded to 2 decimals."),
         row("Regular pay", "money", Some(round2(est.regular_hours * rate)), Some(bk.reg_amt), ""),
         row("Overtime pay", "money", Some(round2(est.overtime_hours * rate * 1.5)), Some(bk.ot_amt), ""),
         row("Double-time pay", "money", Some(round2(est.double_time_hours * rate * 2.0)), Some(bk.dt_amt), ""),
         row("Meal/rest premiums", "money", Some(est.premiums), Some(bk.premium_amt), ""),
-        row("Declared cash tips", "money", Some(est.tips), Some(bk.cash_tips), "Taxed, then taken back out of the check (you already have the cash)."),
-        row("Credit-card tips", "money", Some(est.card_tips), Some(bk.card_tips), "Paid to you in the check."),
+        row("Declared cash tips", "money", Some(est.tips), Some(bk.cash_tips), "Taxed, then deducted from net pay (already received in cash)."),
+        row("Credit-card tips", "money", Some(est.card_tips), Some(bk.card_tips), "Paid through payroll in the check."),
     ];
     if other_pay != 0.0 {
         rows.push(row("Other pay (sick, PTO…)", "money", Some(0.0), Some(round2(other_pay)), bk.other.iter().map(|x| x.0.clone()).collect::<Vec<_>>().join(", ")));
@@ -1017,36 +1062,50 @@ pub fn compare(stub: &Paystub, settings: &Settings, shifts: &[Shift]) -> Compari
     // ---- payroll-expert flags (yellow = warn, red = issue)
     if ld == 0 {
         flags.add(Status::Warn, "Coverage", "No shifts logged for this pay period",
-            "Log each shift (clock in/out and your checkout) and this section will compare every segment.");
+            "Log each shift (clock in/out and your checkout) and this section will compare every segment.")
+            .pay("No time log for this pay period", "The employee has no shifts recorded for this period, so the paystub could not be compared with a time log.");
     } else {
         let paid_h = bk.reg_h + bk.ot_h + bk.dt_h;
         let gap = est.hours - paid_h;
+        let gap_value = round2(gap * rate * if est.overtime_hours > bk.ot_h { 1.5 } else { 1.0 });
         if gap > 0.25 {
             flags.add(Status::Issue, "Hours", format!("{:.2} h you logged weren't paid", gap),
-                format!("Logged {:.2} h, stub paid {:.2} h, worth about {} at your rates. Common causes: a missed punch, time edited in the POS, a break auto-deducted that you didn't take, or rounding. Match your clock-out slips against the stub and ask payroll for a correction. California requires paying all hours worked (Labor Code 1194, 1197).", est.hours, paid_h, m(round2(gap * rate * if est.overtime_hours > bk.ot_h { 1.5 } else { 1.0 }))));
+                format!("Logged {:.2} h, stub paid {:.2} h, worth about {} at your rates. Common causes: a missed punch, time edited in the POS, a break auto-deducted that you didn't take, or rounding. Match your clock-out slips against the stub and ask payroll for a correction. California requires paying all hours worked (Labor Code 1194, 1197).", est.hours, paid_h, m(gap_value)))
+                .pay(format!("Hours worked not paid: {:.2} h", gap),
+                    format!("The employee's time log shows {:.2} h worked; the paystub pays {:.2} h. Estimated value: {} at the employee's rates. Punch times for each day are in the daily time log. Requested: compare with the timekeeping/POS punch records and pay any unpaid time (Lab. Code §§ 1194, 1197).", est.hours, paid_h, m(gap_value)));
         } else if gap > 0.05 {
             flags.add(Status::Warn, "Hours", format!("{:.2} h less paid than logged", gap),
-                "A few minutes' difference usually means punch rounding. California allows rounding only if it's neutral over time, and courts have increasingly rejected it when exact punch times are recorded. Keep watching: if it's always in the employer's favor, raise it.");
+                "A few minutes' difference usually means punch rounding. California allows rounding only if it's neutral over time, and courts have increasingly rejected it when exact punch times are recorded. Keep watching: if it's always in the employer's favor, raise it.")
+                .pay(format!("Paid hours {:.2} h below logged hours", gap),
+                    format!("Logged {:.2} h vs. {:.2} h paid. The difference is consistent with punch rounding. Requested: confirm the rounding policy, and that it is neutral over time or that time is paid to the minute.", est.hours, paid_h));
         } else if gap < -0.25 {
             flags.add(Status::Warn, "Hours", format!("Stub paid {:.2} h more than you logged", -gap),
-                "You may have a shift that isn't in your log, or a corrected punch. Add any missing shifts so your estimates stay accurate.");
+                "You may have a shift that isn't in your log, or a corrected punch. Add any missing shifts so your estimates stay accurate.")
+                .pay(format!("Paystub pays {:.2} h more than the time log", -gap), "The employee will check for a shift missing from their log. No action requested unless the timekeeping record differs.");
         } else {
-            flags.add(Status::Ok, "Hours", "Paid hours match your log", format!("{:.2} h logged vs {:.2} h paid.", est.hours, paid_h));
+            flags.add(Status::Ok, "Hours", "Paid hours match your log", format!("{:.2} h logged vs {:.2} h paid.", est.hours, paid_h))
+                .pay("Paid hours match the time log", format!("{:.2} h logged vs. {:.2} h paid.", est.hours, paid_h));
         }
 
         let ot_days: Vec<String> = days.iter().filter(|d| d.overtime_hours > 0.0 || d.double_time_hours > 0.0).map(|d| format!("{} ({:.2} h)", d.date.format("%a %-m/%-d"), d.hours)).collect();
         if est.overtime_hours > bk.ot_h + 0.1 {
             flags.add(Status::Issue, "Overtime", format!("{:.2} h of overtime in your log isn't on the stub", est.overtime_hours - bk.ot_h),
-                format!("California pays 1.5× after 8 h in a day as well as after 40 h in a week. Days over 8 h in your log: {}. Missing OT is worth about {}.", if ot_days.is_empty() { "none".into() } else { ot_days.join(", ") }, m(round2((est.overtime_hours - bk.ot_h) * rate * 0.5))));
+                format!("California pays 1.5× after 8 h in a day as well as after 40 h in a week. Days over 8 h in your log: {}. Missing OT is worth about {}.", if ot_days.is_empty() { "none".into() } else { ot_days.join(", ") }, m(round2((est.overtime_hours - bk.ot_h) * rate * 0.5))))
+                .pay(format!("Overtime not paid: {:.2} h", est.overtime_hours - bk.ot_h),
+                    format!("Lab. Code § 510 requires 1.5× pay for hours over 8 in a workday and over 40 in a workweek. Time log: {:.2} OT hours; paystub: {:.2}. Days over 8 h: {}. Estimated underpayment of the half-time premium: {}. Requested: recompute overtime by workday.", est.overtime_hours, bk.ot_h, if ot_days.is_empty() { "none".into() } else { ot_days.join(", ") }, m(round2((est.overtime_hours - bk.ot_h) * rate * 0.5))));
         } else if bk.ot_h > est.overtime_hours + 0.1 {
-            flags.add(Status::Info, "Overtime", "Stub has more overtime than your log", "Usually means an unlogged shift or a longer day than you recorded.");
+            flags.add(Status::Info, "Overtime", "Stub has more overtime than your log", "Usually means an unlogged shift or a longer day than you recorded.")
+                .pay("Paystub has more overtime than the time log", "No action requested.");
         } else if est.overtime_hours > 0.0 {
-            flags.add(Status::Ok, "Overtime", "Overtime hours match your log", ot_days.join(", "));
+            flags.add(Status::Ok, "Overtime", "Overtime hours match your log", ot_days.join(", "))
+                .pay("Overtime hours match the time log", ot_days.join(", "));
         }
         if est.double_time_hours > bk.dt_h + 0.05 {
             let dt_days: Vec<String> = days.iter().filter(|d| d.double_time_hours > 0.0).map(|d| d.date.format("%a %-m/%-d").to_string()).collect();
             flags.add(Status::Issue, "Overtime", format!("{:.2} h of double time not paid", est.double_time_hours - bk.dt_h),
-                format!("2× applies after 12 h in a day, and after 8 h on the 7th straight day of a workweek. Days: {}. Paid as 1.5× instead, the shortfall is about {}.", dt_days.join(", "), m(round2((est.double_time_hours - bk.dt_h) * rate * 0.5))));
+                format!("2× applies after 12 h in a day, and after 8 h on the 7th straight day of a workweek. Days: {}. Paid as 1.5× instead, the shortfall is about {}.", dt_days.join(", "), m(round2((est.double_time_hours - bk.dt_h) * rate * 0.5))))
+                .pay(format!("Double time not paid: {:.2} h", est.double_time_hours - bk.dt_h),
+                    format!("Lab. Code § 510 requires 2× pay for hours over 12 in a workday and over 8 on the 7th consecutive workday. Days: {}. Estimated underpayment versus 1.5×: {}. Requested: recompute double time for these days.", dt_days.join(", "), m(round2((est.double_time_hours - bk.dt_h) * rate * 0.5))));
         }
     }
 
@@ -1057,33 +1116,43 @@ pub fn compare(stub: &Paystub, settings: &Settings, shifts: &[Shift]) -> Compari
             flags.add(if r0 < rate { Status::Issue } else { Status::Warn }, "Rate",
                 format!("Stub pays {}/h; your app rate is {}/h", m(r0), m(rate)),
                 if r0 < rate { "If you were promised the higher rate, ask payroll when it takes effect. Otherwise update your rate in Settings.".to_string() }
-                else { "Looks like a raise. Update your base rate in Settings so daily estimates match.".to_string() });
+                else { "Looks like a raise. Update your base rate in Settings so daily estimates match.".to_string() })
+                .pay(format!("Hourly rate on stub ({}) differs from the employee's rate ({})", m(r0), m(rate)),
+                    if r0 < rate { "Requested: confirm the employee's current rate of pay and the effective date of any change." } else { "The employee will update their records. No action needed if the stub rate is current." });
         }
     }
 
     // tips
     if (est.tips - bk.cash_tips).abs() > 1.0 {
         flags.add(Status::Warn, "Tips", format!("Cash tips: you logged {}, payroll recorded {}", m(est.tips), m(bk.cash_tips)),
-            "Check your checkout slips. Under-reported tips lower your Social Security and disability credit and can create IRS problems. Over-reported tips mean extra tax. Report tips to your employer by the 10th of the next month if they're $20 or more (IRS Form 4070).");
+            "Check your checkout slips. Under-reported tips lower your Social Security and disability credit and can create IRS problems. Over-reported tips mean extra tax. Report tips to your employer by the 10th of the next month if they're $20 or more (IRS Form 4070).")
+            .pay(format!("Declared cash tips differ: time log {}, payroll {}", m(est.tips), m(bk.cash_tips)), "Requested: confirm the cash tips entered for this period against the employee's checkout slips and tip reports (IRS Form 4070).");
     }
     if est.card_tips > bk.card_tips + 1.0 {
         flags.add(Status::Issue, "Tips", format!("{} of credit-card tips not on this check", m(round2(est.card_tips - bk.card_tips))),
-            "California requires charged tips to be paid to you no later than the next regular payday after the customer paid (Labor Code 351). The employer can't take a fee or cut. If they're on the next check, that's fine.");
+            "California requires charged tips to be paid to you no later than the next regular payday after the customer paid (Labor Code 351). The employer can't take a fee or cut. If they're on the next check, that's fine.")
+            .pay(format!("Credit-card tips not on this check: {}", m(round2(est.card_tips - bk.card_tips))),
+                format!("Checkout slips show {} in charged tips; the paystub shows {}. Lab. Code § 351 requires charged tips to be paid no later than the next regular payday after the customer paid, without deducting processing fees. Requested: confirm when these tips will be paid.", m(est.card_tips), m(bk.card_tips)));
     } else if bk.card_tips > est.card_tips + 1.0 {
-        flags.add(Status::Info, "Tips", "Stub has more card tips than your log", "Add the credit-card tips from your checkout slips to your shifts so estimates include them.");
+        flags.add(Status::Info, "Tips", "Stub has more card tips than your log", "Add the credit-card tips from your checkout slips to your shifts so estimates include them.")
+            .pay("Paystub has more card tips than the time log", "No action requested.");
     }
     if bk.tip_pool {
         flags.add(Status::Warn, "Tips", "Tip pool / tip share on the stub",
-            "Tip pools are legal in California, but owners, managers and supervisors who direct work generally can't take from them (Labor Code 350-351). As a supervisor, confirm your role qualifies before you receive a share.");
+            "Tip pools are legal in California, but owners, managers and supervisors who direct work generally can't take from them (Labor Code 350-351). As a supervisor, confirm your role qualifies before you receive a share.")
+            .pay("Tip pool share paid to a supervisor", "The employee is a shift supervisor. Under Lab. Code § 351, an employer or agent (anyone who can hire, discharge, supervise or direct work) may not share in a tip pool. Requested: confirm the employee's eligibility for this tip share.");
     }
 
     // premiums
     if !flagged_meal_days.is_empty() && bk.premium_amt <= 0.0 {
         let list: Vec<String> = flagged_meal_days.iter().map(|d| d.date.format("%a %-m/%-d").to_string()).collect();
         flags.add(Status::Issue, "Breaks", format!("{} possible meal premium{} not paid", flagged_meal_days.len(), if flagged_meal_days.len() == 1 { "" } else { "s" }),
-            format!("Your log shows a missing, late (after the 5th hour) or short meal break on {}. Each of those days is owed 1 hour of pay ({}) unless you validly waived the meal (Labor Code 226.7, 512). Only one meal premium per day.", list.join(", "), m(rate)));
+            format!("Your log shows a missing, late (after the 5th hour) or short meal break on {}. Each of those days is owed 1 hour of pay ({}) unless you validly waived the meal (Labor Code 226.7, 512). Only one meal premium per day.", list.join(", "), m(rate)))
+            .pay(format!("Meal period premiums not paid: {} day{}", flagged_meal_days.len(), if flagged_meal_days.len() == 1 { "" } else { "s" }),
+                format!("The time log shows a missing, late (after the end of the 5th hour) or short (under 30 min) meal period on {}. One additional hour of pay at the regular rate of compensation is owed for each day unless a valid waiver applies (Lab. Code §§ 226.7, 512). Estimated: {}. Requested: review the punch records and pay the premiums owed.", list.join(", "), m(flagged_meal_days.len() as f64 * rate)));
     } else if logged_prem_h > 0.0 && bk.premium_amt <= 0.0 {
-        flags.add(Status::Issue, "Breaks", format!("{logged_prem_h} premium hour(s) you recorded aren't on the stub"), format!("About {} owed.", m(logged_prem_h * rate)));
+        flags.add(Status::Issue, "Breaks", format!("{logged_prem_h} premium hour(s) you recorded aren't on the stub"), format!("About {} owed.", m(logged_prem_h * rate)))
+            .pay(format!("Recorded premium hours not paid: {logged_prem_h} h"), format!("The employee recorded {logged_prem_h} meal/rest premium hour(s) this period, but none are on the paystub. Estimated: {} (Lab. Code § 226.7). Requested: confirm and pay.", m(logged_prem_h * rate)));
     }
 
     // split shifts / short shifts
@@ -1096,15 +1165,18 @@ pub fn compare(stub: &Paystub, settings: &Settings, shifts: &[Shift]) -> Compari
             if gap_h > 1.0 {
                 let owed = (t.ca_min_wage * (d.hours + 1.0) - (d.regular_hours * rate + d.overtime_hours * rate * 1.5 + d.double_time_hours * rate * 2.0)).max(0.0);
                 if owed > 0.005 {
-                    flags.add(Status::Issue, "Split shift", format!("Split shift on {} may be owed {}", d.date.format("%a %-m/%-d"), m(round2(owed))), "California's split-shift premium: 1 hour at minimum wage, reduced by what you earned above minimum that day (IWC Wage Order 5, §4(C)).");
+                    flags.add(Status::Issue, "Split shift", format!("Split shift on {} may be owed {}", d.date.format("%a %-m/%-d"), m(round2(owed))), "California's split-shift premium: 1 hour at minimum wage, reduced by what you earned above minimum that day (IWC Wage Order 5, §4(C)).")
+                        .pay(format!("Split-shift premium on {}: {}", d.date.format("%a %-m/%-d"), m(round2(owed))), format!("Two work periods separated by {:.1} h. IWC Wage Order 5 § 4(C) requires one hour at minimum wage, less pay above minimum wage for the day. Requested: pay the premium or explain why it doesn't apply.", gap_h));
                 } else {
-                    flags.add(Status::Info, "Split shift", format!("Split shift on {} ({:.1} h gap)", d.date.format("%a %-m/%-d"), gap_h), "At your rate, the split-shift premium is already covered by what you earn above minimum wage, so nothing extra is owed.");
+                    flags.add(Status::Info, "Split shift", format!("Split shift on {} ({:.1} h gap)", d.date.format("%a %-m/%-d"), gap_h), "At your rate, the split-shift premium is already covered by what you earn above minimum wage, so nothing extra is owed.")
+                        .pay(format!("Split shift on {} ({:.1} h gap)", d.date.format("%a %-m/%-d"), gap_h), "Premium covered by pay above minimum wage. No action requested.");
                 }
             }
         }
         if d.hours > 0.0 && d.hours < 2.0 && sh.len() == 1 {
             flags.add(Status::Info, "Reporting time", format!("Short shift on {} ({:.2} h)", d.date.format("%a %-m/%-d"), d.hours),
-                "If you were scheduled for longer and sent home early, California reporting-time pay may apply: half the scheduled hours, at least 2 and at most 4 hours (Wage Order 5, §5).");
+                "If you were scheduled for longer and sent home early, California reporting-time pay may apply: half the scheduled hours, at least 2 and at most 4 hours (Wage Order 5, §5).")
+                .pay(format!("Short shift on {} ({:.2} h)", d.date.format("%a %-m/%-d"), d.hours), "Noted in case the employee was sent home before half the scheduled shift. Reporting-time pay may apply (Wage Order 5 § 5).");
         }
     }
 
@@ -1113,15 +1185,19 @@ pub fn compare(stub: &Paystub, settings: &Settings, shifts: &[Shift]) -> Compari
         let l = dd.label.to_lowercase();
         if ["short", "shortage", "walk", "breakage", "broken", "comp", "dine", "till", "drawer"].iter().any(|k| l.contains(k)) {
             flags.add(Status::Issue, "Deductions", format!("{} deduction ({})", dd.label, m(dd.current)),
-                "California generally prohibits deducting cash-register shortages, breakage, walkouts or comps from your pay unless caused by dishonesty, willful act or gross negligence (Wage Order 5, §8; Labor Code 221).");
+                "California generally prohibits deducting cash-register shortages, breakage, walkouts or comps from your pay unless caused by dishonesty, willful act or gross negligence (Wage Order 5, §8; Labor Code 221).")
+                .pay(format!("Deduction for {}: {}", dd.label, m(dd.current)), "Wage Order 5 § 8 and Lab. Code § 221 prohibit deductions for cash shortages, breakage or loss unless caused by a dishonest or willful act or gross negligence. Requested: provide the basis for this deduction or refund it.");
         } else if l.contains("uniform") || l.contains("apron") || l.contains("shoe") {
             flags.add(Status::Issue, "Deductions", format!("{} deduction ({})", dd.label, m(dd.current)),
-                "If a uniform is required, the employer must provide and maintain it (Wage Order 5, §9; Labor Code 2802).");
+                "If a uniform is required, the employer must provide and maintain it (Wage Order 5, §9; Labor Code 2802).")
+                .pay(format!("Deduction for {}: {}", dd.label, m(dd.current)), "When a uniform is required, the employer must provide and maintain it (Wage Order 5 § 9; Lab. Code § 2802). Requested: refund the deduction or explain it.");
         } else if l.contains("meal") || l.contains("food") {
             flags.add(Status::Warn, "Deductions", format!("{} deduction ({})", dd.label, m(dd.current)),
-                "Meal deductions require your voluntary written agreement, must be for meals actually eaten, and can't exceed the state's meal credit (Wage Order 5, §10).");
+                "Meal deductions require your voluntary written agreement, must be for meals actually eaten, and can't exceed the state's meal credit (Wage Order 5, §10).")
+                .pay(format!("Meal deduction: {}", m(dd.current)), "Requested: provide the employee's voluntary written meal agreement, and confirm the deduction is within the Wage Order 5 § 10 meal credit.");
         } else {
-            flags.add(Status::Info, "Deductions", format!("{} ({})", dd.label, m(dd.current)), "Not in your estimate. Make sure you authorized it in writing (Labor Code 224).");
+            flags.add(Status::Info, "Deductions", format!("{} ({})", dd.label, m(dd.current)), "Not in your estimate. Make sure you authorized it in writing (Labor Code 224).")
+                .pay(format!("Deduction: {} {}", dd.label, m(dd.current)), "Not in the employee's estimate. Please confirm it is authorized in writing (Lab. Code § 224).");
         }
     }
 
@@ -1140,12 +1216,15 @@ pub fn compare(stub: &Paystub, settings: &Settings, shifts: &[Shift]) -> Compari
         if unexplained.is_empty() {
             if (g - est.gross).abs() > 0.05 {
                 flags.add(Status::Ok, "Taxes", "Tax differences are fully explained by the gross difference",
-                    format!("On the stub's gross of {}, every tax line is exactly what the tables give. The gap comes from pay, not from withholding.", m(g)));
+                    format!("On the stub's gross of {}, every tax line is exactly what the tables give. The gap comes from pay, not from withholding.", m(g)))
+                    .pay("Tax withholding verified", format!("On the paystub gross of {}, every tax line matches the IRS Pub 15-T and EDD DE 44 tables. Net differences come from pay, not withholding.", m(g)));
             } else {
-                flags.add(Status::Ok, "Taxes", "Taxes match your estimate", "");
+                flags.add(Status::Ok, "Taxes", "Taxes match your estimate", "")
+                    .pay("Tax withholding verified", "Every tax line matches the IRS Pub 15-T and EDD DE 44 tables.");
             }
         } else {
-            flags.add(Status::Warn, "Taxes", "Withholding differs beyond what the gross explains", format!("{}. Check your W-4/DE 4 on file with payroll.", unexplained.join("; ")));
+            flags.add(Status::Warn, "Taxes", "Withholding differs beyond what the gross explains", format!("{}. Check your W-4/DE 4 on file with payroll.", unexplained.join("; ")))
+                .pay("Withholding differs from the published tables", format!("Paystub vs. table amounts on the paystub gross: {}. Requested: confirm the W-4 and DE 4 elections on file.", unexplained.join("; ")));
         }
     }
 

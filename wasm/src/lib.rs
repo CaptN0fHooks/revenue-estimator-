@@ -41,6 +41,21 @@ pub fn compare_paystub(stub: &str, settings: &str, shifts: &str) -> Result<Strin
 
 /// Merge two JSON paystub-record lists (newest edit wins).
 #[wasm_bindgen]
+pub fn report_pdf(stub: &str, settings: &str, shifts: &str, prepared: &str, photos: &str, blob: &[u8]) -> Result<Vec<u8>, JsValue> {
+    wage_core::report_pdf_json(stub, settings, shifts, prepared, photos, blob).map_err(|e| JsValue::from_str(&e))
+}
+
+#[wasm_bindgen]
+pub fn report_csv(stub: &str, settings: &str, shifts: &str, prepared: &str) -> Result<String, JsValue> {
+    wage_core::report_csv_json(stub, settings, shifts, prepared).map_err(|e| JsValue::from_str(&e))
+}
+
+#[wasm_bindgen]
+pub fn report_file_name(stub: &str, ext: &str) -> Result<String, JsValue> {
+    wage_core::report_file_name_json(stub, ext).map_err(|e| JsValue::from_str(&e))
+}
+
+#[wasm_bindgen]
 pub fn merge_paystubs(a: &str, b: &str) -> Result<String, JsValue> {
     let a: Vec<wage_core::paystub::PaystubRecord> = from(a)?;
     let b: Vec<wage_core::paystub::PaystubRecord> = from(b)?;

@@ -94,6 +94,24 @@ in that pay period (Tue–Mon, paid the Friday after) and lines it up with the s
 
 The current period's card shows the running estimate until you upload that period's stub.
 
+**Export report:** in any comparison, tap *Export report*:
+
+* **PDF report** is a printable summary for payroll or accounting, written in neutral language:
+  * Header: employee, employer, pay period, pay date, base rate, tax status
+  * Summary: estimated vs. paystub net pay, the difference, and how many items need review
+  * **Items for payroll to review:** each one marked ACTION (likely underpayment) or VERIFY
+    (please confirm), with the amount, the law cited and what's being asked
+  * Line-by-line comparison and reconciliation of the net difference
+  * Items accounted for
+  * The daily time log: punch times, breaks, hours, regular/OT/DT, tips and which slips you kept
+  * A sign-off box for the reviewer (reviewed by, date, resolution, adjustment amount)
+  * How the estimate was calculated, plus your slip photos as an appendix (optional)
+* **CSV** has the same numbers for Excel or Google Sheets.
+
+On the iPhone, *Share or save…* opens the share sheet (Mail, Messages, Save to Files, Print).
+On the PC, *Download* saves to your Downloads folder. The PDF is generated on the device by the
+Rust engine (`core/src/report.rs`, `core/src/pdf.rs`), so it works offline.
+
 Not added to the estimate automatically: reporting-time pay, split-shift premium and missed rest breaks. The comparison flags likely cases. Add any of these
 as premium hours on the shift.
 

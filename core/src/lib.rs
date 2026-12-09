@@ -15,6 +15,9 @@
 //! * Informational: federal 2025-2028 "no tax on tips / overtime" deduction amounts
 
 pub mod paystub;
+pub mod pdf;
+mod pdf_widths;
+pub mod report;
 pub mod tax;
 
 use chrono::{Datelike, Duration, NaiveDate, NaiveDateTime};
@@ -622,6 +625,49 @@ pub fn compare_paystub_json(stub: &str, settings: &str, shifts: &str) -> Result<
     let s: Settings = serde_json::from_str(settings).map_err(|e| format!("settings: {e}"))?;
     let sh: Vec<Shift> = serde_json::from_str(shifts).map_err(|e| format!("shifts: {e}"))?;
     serde_json::to_string(&paystub::compare(&p, &s, &sh)).map_err(|e| e.to_string())
+}
+
+/// Photo list for the report: one entry per image, in the order their bytes
+/// are concatenated in `blob`.
+#[derive(Deserialize)]
+struct PhotoMeta {
+    date: NaiveDate,
+    kind: String,
+    len: usize,
+}
+
+fn report_inputs(stub: &str, settings: &str, shifts: &str, prepared: &str) -> Result<(paystub::Paystub, Settings, Vec<Shift>, NaiveDateTime), String> {
+    let p: paystub::Paystub = serde_json::from_str(stub).map_err(|e| format!("stub: {e}"))?;
+    let s: Settings = serde_json::from_str(settings).map_err(|e| format!("settings: {e}"))?;
+    let sh: Vec<Shift> = serde_json::from_str(shifts).map_err(|e| format!("shifts: {e}"))?;
+    let at: NaiveDateTime = prepared.parse().map_err(|e| format!("prepared: {e}"))?;
+    Ok((p, s, sh, at))
+}
+
+/// The estimate-vs-paystub report as a PDF, with optional slip photos appended.
+pub fn report_pdf_json(stub: &str, settings: &str, shifts: &str, prepared: &str, photos: &str, blob: &[u8]) -> Result<Vec<u8>, String> {
+    let (p, s, sh, at) = report_inputs(stub, settings, shifts, prepared)?;
+    let meta: Vec<PhotoMeta> = if photos.trim().is_empty() { vec![] } else { serde_json::from_str(photos).map_err(|e| format!("photos: {e}"))? };
+    let mut off = 0usize;
+    let mut list = Vec::new();
+    for m in meta {
+        let end = off.checked_add(m.len).filter(|&e| e <= blob.len()).ok_or("photos: lengths don't match the data")?;
+        list.push(report::PhotoIn { date: m.date, kind: m.kind, data: blob[off..end].to_vec() });
+        off = end;
+    }
+    Ok(report::report_pdf(&p, &s, &sh, at, &list))
+}
+
+/// The same report as CSV.
+pub fn report_csv_json(stub: &str, settings: &str, shifts: &str, prepared: &str) -> Result<String, String> {
+    let (p, s, sh, at) = report_inputs(stub, settings, shifts, prepared)?;
+    Ok(report::report_csv(&p, &s, &sh, at))
+}
+
+/// Suggested file name, e.g. "Paycheck-review_2026-11-10_to_2026-11-23.pdf".
+pub fn report_file_name_json(stub: &str, ext: &str) -> Result<String, String> {
+    let p: paystub::Paystub = serde_json::from_str(stub).map_err(|e| format!("stub: {e}"))?;
+    Ok(report::file_name(&p, ext))
 }
 
 /// JSON entry point used by the WebAssembly build.

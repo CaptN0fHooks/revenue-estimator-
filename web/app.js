@@ -1,7 +1,7 @@
 // Revenue Estimator: phone + desktop UI.
 // All pay and tax math runs in Rust (compiled to WebAssembly). This file only
 // stores shifts, draws the screen, and syncs with the PC.
-import init, { compute, default_settings, merge, parse_paystub, review_paystub, merge_paystubs, compare_paystub } from '/pkg/wage_wasm.js';
+import init, { compute, default_settings, merge, parse_paystub, review_paystub, merge_paystubs, compare_paystub, report_pdf, report_csv, report_file_name } from '/pkg/wage_wasm.js';
 
 const $ = s => document.querySelector(s);
 const IS_DESKTOP = ['localhost', '127.0.0.1'].includes(location.hostname);
@@ -148,8 +148,7 @@ async function attachPhoto(s, kind) {
 }
 
 const urlCache = new Map();
-async function photoURL(id) {
-  if (urlCache.has(id)) return urlCache.get(id);
+async function photoBlob(id) {
   let rec = await photoGet(id).catch(() => null);
   if (!rec) { // taken on the other device: fetch from the PC and keep a copy
     try {
@@ -159,7 +158,12 @@ async function photoURL(id) {
       await photoPut(rec).catch(() => {});
     } catch { return null; }
   }
-  const u = URL.createObjectURL(rec.blob); urlCache.set(id, u); return u;
+  return rec.blob;
+}
+async function photoURL(id) {
+  if (urlCache.has(id)) return urlCache.get(id);
+  const blob = await photoBlob(id); if (!blob) return null;
+  const u = URL.createObjectURL(blob); urlCache.set(id, u); return u;
 }
 
 // After a sync: send the PC any photos it doesn't have yet.
@@ -488,7 +492,78 @@ function openCompare(id) {
   sections.push(`<p class="muted small-text">Automated comparison using California law (Labor Code, IWC Wage Order 5 for restaurants) and the IRS/EDD tables. It isn't legal or tax advice. For red flags, ask payroll first and bring your slips. The California Labor Commissioner handles unpaid-wage claims.</p>`);
   $('#cmpBody').innerHTML = sections.join('');
   $('#cmpReview').onclick = () => { $('#cmpDlg').close(); openStub(id); };
+  $('#cmpExport').onclick = () => openExport(rec, c);
   $('#cmpDlg').showModal();
+}
+
+// ------------------------------------------------------------ export report
+// Slip photos attached to shifts in the comparison's pay period.
+function periodPhotos(c) {
+  const out = [];
+  for (const s of shifts) {
+    if (s.deleted) continue;
+    const d = s.clock_in.slice(0, 10);
+    if (d < c.period_start || d > c.period_end) continue;
+    for (const p of s.photos || []) if (p.kind === 'checkout' || p.kind === 'clockout') out.push({ id: p.id, date: d, kind: p.kind });
+  }
+  return out;
+}
+
+async function buildReport(rec, c, kind, withPhotos) {
+  const args = [JSON.stringify(rec.stub), JSON.stringify(settings), JSON.stringify(shifts), localISO()];
+  const name = report_file_name(JSON.stringify(rec.stub), kind);
+  if (kind === 'csv') return new File([report_csv(...args)], name, { type: 'text/csv' });
+  const meta = [], parts = [];
+  let missing = 0;
+  if (withPhotos) for (const p of periodPhotos(c)) {
+    const blob = await photoBlob(p.id);
+    if (!blob) { missing++; continue; }
+    const buf = new Uint8Array(await blob.arrayBuffer());
+    meta.push({ date: p.date, kind: p.kind, len: buf.length }); parts.push(buf);
+  }
+  const all = new Uint8Array(parts.reduce((a, b) => a + b.length, 0));
+  let off = 0; for (const b of parts) { all.set(b, off); off += b.length; }
+  const bytes = report_pdf(...args, JSON.stringify(meta), all);
+  const f = new File([bytes], name, { type: 'application/pdf' });
+  f.missing = missing;
+  return f;
+}
+
+let exportFile = null, exportURL = null;
+function openExport(rec, c) {
+  const n = periodPhotos(c).length;
+  $('#exportWhat').textContent = `Pay period ${fmtDate(c.period_start, { month: 'numeric', day: 'numeric' })}–${fmtDate(c.period_end, { month: 'numeric', day: 'numeric', year: 'numeric' })}, ${c.logged_days} day${c.logged_days === 1 ? '' : 's'} logged.`;
+  $('#exportPhotosLabel').textContent = n ? `Include slip photos (${n}) as an appendix` : 'Include slip photos (none attached this period)';
+  $('#exportPhotos').disabled = !n; $('#exportPhotos').checked = !!n;
+  $('#exportReady').hidden = true;
+  document.querySelectorAll('#exportDlg [data-export]').forEach(b => b.onclick = async () => {
+    const kind = b.dataset.export, label = b.textContent;
+    b.disabled = true; b.textContent = 'Preparing…';
+    try {
+      exportFile = await buildReport(rec, c, kind, kind === 'pdf' && $('#exportPhotos').checked);
+      if (exportURL) URL.revokeObjectURL(exportURL);
+      exportURL = URL.createObjectURL(exportFile);
+      $('#exportName').textContent = exportFile.name;
+      const kb = exportFile.size / 1024;
+      $('#exportSize').textContent = (kb > 1024 ? (kb / 1024).toFixed(1) + ' MB' : Math.max(1, Math.round(kb)) + ' KB') + (exportFile.missing ? ` · ${exportFile.missing} photo(s) not on this device, sync and try again` : '');
+      const canShare = navigator.canShare && navigator.canShare({ files: [exportFile] });
+      $('#exportShare').hidden = !canShare;
+      $('#exportOpen').hidden = kind !== 'pdf';
+      $('#exportReady').hidden = false;
+      $('#exportReady').scrollIntoView({ block: 'nearest' });
+    } catch (e) { console.error(e); alert('Could not build the report: ' + (e.message || e)); }
+    finally { b.disabled = false; b.textContent = label; }
+  });
+  $('#exportShare').onclick = async () => {
+    try { await navigator.share({ files: [exportFile], title: exportFile.name }); }
+    catch (e) { if (e.name !== 'AbortError') alert('Sharing failed: ' + (e.message || e)); }
+  };
+  $('#exportDownload').onclick = () => {
+    const a = document.createElement('a'); a.href = exportURL; a.download = exportFile.name;
+    document.body.append(a); a.click(); a.remove();
+  };
+  $('#exportOpen').onclick = () => window.open(exportURL, '_blank');
+  $('#exportDlg').showModal();
 }
 
 // ------------------------------------------------------------ render

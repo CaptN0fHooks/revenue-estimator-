@@ -128,3 +128,6 @@ table.cmp.acc td { text-align: left; } table.cmp.acc th { text-align: left; }
 #cmpDlg { width: min(96vw, 760px); }
 #cmpDlg h3 { margin-top: 18px; }
 .nw { white-space: nowrap; }
+.check-row { display: flex; align-items: center; gap: 10px; margin: 6px 0; }
+.check-row input { display: inline-block; width: 20px; height: 20px; margin: 0; flex: none; }
+#exportDlg .btnrow, #cmpDlg .btnrow { flex-wrap: wrap; }

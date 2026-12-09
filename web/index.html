@@ -189,7 +189,26 @@
 <dialog id="cmpDlg">
   <div class="toolbar"><b id="cmpTitle">Estimate vs actual</b><button class="small" onclick="this.closest('dialog').close()">Close</button></div>
   <div id="cmpBody"></div>
-  <div class="btnrow"><button type="button" class="small" id="cmpReview">Open full paystub review</button></div>
+  <div class="btnrow"><button type="button" class="primary" id="cmpExport">Export report</button><button type="button" class="small" id="cmpReview">Open full paystub review</button></div>
+</dialog>
+
+<dialog id="exportDlg">
+  <div class="toolbar"><b>Export report</b><button class="small" onclick="this.closest('dialog').close()">Close</button></div>
+  <p class="muted" id="exportWhat"></p>
+  <label class="check-row"><input type="checkbox" id="exportPhotos" checked> <span id="exportPhotosLabel">Include slip photos</span></label>
+  <div class="btnrow">
+    <button type="button" class="primary" data-export="pdf">PDF report</button>
+    <button type="button" data-export="csv">CSV for spreadsheets</button>
+  </div>
+  <p class="muted small-text">The PDF is a printable summary for payroll or accounting: the items to review, a line-by-line comparison, your daily punch times and a sign-off box. The CSV has the same numbers for Excel or Google Sheets.</p>
+  <div id="exportReady" hidden>
+    <div class="explain"><b id="exportName"></b><div class="muted" id="exportSize"></div></div>
+    <div class="btnrow">
+      <button type="button" class="primary" id="exportShare">Share or save…</button>
+      <button type="button" id="exportDownload">Download</button>
+      <button type="button" id="exportOpen">Open</button>
+    </div>
+  </div>
 </dialog>
 
 <dialog id="stubFormDlg">
