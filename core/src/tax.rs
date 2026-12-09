@@ -118,7 +118,8 @@ pub fn tables_2027() -> TaxTables {
     t.year = 2027;
     t.verified = false;
     t.provisional_note = "2027: federal, Social Security, Medicare, SDI (1.4%) and minimum wage ($17.40) use the official figures. California income-tax withholding is estimated (2026 tables indexed 3.4%) until checked against EDD's 2027 DE 44; it may be off by a few dollars per check.".into();
-    t.fed_single_brackets = fed_brackets(8_000.0, &[(12_800.0, 0.10), (52_025.0, 0.12), (109_125.0, 0.22), (208_325.0, 0.24), (264_550.0, 0.32), (661_375.0, 0.35)], 0.37);
+    t.fed_single_brackets =
+        fed_brackets(8_000.0, &[(12_800.0, 0.10), (52_025.0, 0.12), (109_125.0, 0.22), (208_325.0, 0.24), (264_550.0, 0.32), (661_375.0, 0.35)], 0.37);
     t.ss_wage_base = 192_300.0;
     t.ca_sdi_rate = 0.014;
     t.ca_min_wage = 17.40;
@@ -128,9 +129,20 @@ pub fn tables_2027() -> TaxTables {
     t.ca_low_income_exemption_single = idx(18_896.0);
     t.ca_allowance_credit = (168.30 * k * 10.0).round() / 10.0;
     let rows: Vec<(f64, f64)> = [
-        (0.0, 0.011), (11_079.0, 0.022), (26_264.0, 0.044), (41_452.0, 0.066), (57_542.0, 0.088),
-        (72_724.0, 0.1023), (371_479.0, 0.1133), (445_771.0, 0.1243), (742_953.0, 0.1353),
-    ].iter().map(|&(o, r)| (idx(o), r)).chain(std::iter::once((1_000_000.0, 0.1463))).collect();
+        (0.0, 0.011),
+        (11_079.0, 0.022),
+        (26_264.0, 0.044),
+        (41_452.0, 0.066),
+        (57_542.0, 0.088),
+        (72_724.0, 0.1023),
+        (371_479.0, 0.1133),
+        (445_771.0, 0.1243),
+        (742_953.0, 0.1353),
+    ]
+    .iter()
+    .map(|&(o, r)| (idx(o), r))
+    .chain(std::iter::once((1_000_000.0, 0.1463)))
+    .collect();
     t.ca_single_brackets = ca_brackets(&rows);
     t
 }
@@ -188,11 +200,7 @@ fn bracket_tax(brackets: &[Bracket], amount: f64) -> f64 {
     if amount <= 0.0 {
         return 0.0;
     }
-    let row = brackets
-        .iter()
-        .rev()
-        .find(|r| amount > r.over)
-        .unwrap_or(&brackets[0]);
+    let row = brackets.iter().rev().find(|r| amount > r.over).unwrap_or(&brackets[0]);
     row.base + (amount - row.over) * row.rate
 }
 
@@ -270,8 +278,7 @@ pub fn withhold(t: &TaxTables, i: &WithholdingInputs) -> Withholding {
         0.0
     } else {
         let taxable = annual - t.ca_standard_deduction_single;
-        let tax = bracket_tax(&t.ca_single_brackets, taxable)
-            - t.ca_allowance_credit * i.ca_allowances as f64;
+        let tax = bracket_tax(&t.ca_single_brackets, taxable) - t.ca_allowance_credit * i.ca_allowances as f64;
         round2((tax / i.periods_per_year).max(0.0) + i.ca_extra_per_period)
     };
 
@@ -288,7 +295,8 @@ mod tests {
     #[test]
     fn fed_2026_table_rebuilds_from_brackets() {
         // the hand-entered 2026 Pub 15-T table equals the one derived from the tax brackets
-        let derived = fed_brackets(7_500.0, &[(12_400.0, 0.10), (50_400.0, 0.12), (105_700.0, 0.22), (201_775.0, 0.24), (256_225.0, 0.32), (640_600.0, 0.35)], 0.37);
+        let derived =
+            fed_brackets(7_500.0, &[(12_400.0, 0.10), (50_400.0, 0.12), (105_700.0, 0.22), (201_775.0, 0.24), (256_225.0, 0.32), (640_600.0, 0.35)], 0.37);
         let t = tables_2026();
         assert_eq!(derived.len(), t.fed_single_brackets.len());
         for (a, b) in derived.iter().zip(&t.fed_single_brackets) {
@@ -309,7 +317,18 @@ mod tests {
         assert_eq!((f[3].over, f[3].base), (60_025.0, 5_987.0));
         assert_eq!((f[4].over, f[4].base), (117_125.0, 18_549.0));
         // $2,000 biweekly, Single: annual 52,000 - 8,600 = 43,400 -> 1,280 + 12% x 22,600 = 3,992 -> 153.54
-        let w = withhold(&t, &WithholdingInputs { gross: 2_000.0, periods_per_year: 26.0, ytd_ss_wages: 0.0, ytd_medicare_wages: 0.0, ca_allowances: 0, fed_extra_per_period: 0.0, ca_extra_per_period: 0.0 });
+        let w = withhold(
+            &t,
+            &WithholdingInputs {
+                gross: 2_000.0,
+                periods_per_year: 26.0,
+                ytd_ss_wages: 0.0,
+                ytd_medicare_wages: 0.0,
+                ca_allowances: 0,
+                fed_extra_per_period: 0.0,
+                ca_extra_per_period: 0.0,
+            },
+        );
         assert_eq!(w.federal, 153.54);
         assert_eq!(w.ca_sdi, 28.0);
         assert_eq!(w.social_security, 124.0);
@@ -319,7 +338,18 @@ mod tests {
     #[test]
     fn ss_cap_and_additional_medicare() {
         let t = tables_2026();
-        let w = withhold(&t, &WithholdingInputs { gross: 3_000.0, periods_per_year: 26.0, ytd_ss_wages: 183_500.0, ytd_medicare_wages: 199_000.0, ca_allowances: 0, fed_extra_per_period: 0.0, ca_extra_per_period: 0.0 });
+        let w = withhold(
+            &t,
+            &WithholdingInputs {
+                gross: 3_000.0,
+                periods_per_year: 26.0,
+                ytd_ss_wages: 183_500.0,
+                ytd_medicare_wages: 199_000.0,
+                ca_allowances: 0,
+                fed_extra_per_period: 0.0,
+                ca_extra_per_period: 0.0,
+            },
+        );
         assert_eq!(w.social_security, 62.0); // only $1,000 left under the cap
         assert_eq!(w.medicare, round2(3_000.0 * 0.0145 + 2_000.0 * 0.009));
     }

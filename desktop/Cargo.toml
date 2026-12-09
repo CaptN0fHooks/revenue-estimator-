@@ -22,6 +22,7 @@ mdns-sd = "0.13"
 local-ip-address = "0.6"
 qrcode = { version = "0.14", default-features = false, features = ["svg"] }
 dirs = "6"
+ring = "0.17"
 rand = "0.9"
 open = "5"
 serde = { version = "1", features = ["derive"] }

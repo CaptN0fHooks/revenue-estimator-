@@ -35,18 +35,9 @@ li{margin:8px 0} .tag{display:inline-block;background:#eaf7f1;color:#0a5c40;bord
   </ol>
 </div>
 
+<p class="alt"><b>Check it's yours:</b> on the Install screen, tap <b>More Details</b>. The SHA-256 fingerprint must be<br><code style="word-break:break-all">{{FINGERPRINT}}</code><br>(also shown in the PC window). If it doesn't match, don't install it.</p>
+
 <p class="alt">The certificate is trusted on your whole phone, so it works in Safari, in Chrome, and in the Home Screen app.</p>
 
-<script>
-  var ua = navigator.userAgent;
-  if (/CriOS/.test(ua)) {
-    document.getElementById('chrome').hidden = false;
-    document.getElementById('safari').hidden = true;
-    document.getElementById('browser').textContent = 'Chrome';
-  } else if (/FxiOS|EdgiOS/.test(ua)) {
-    document.getElementById('browser').textContent = /FxiOS/.test(ua) ? 'Firefox' : 'Edge';
-    document.getElementById('chrome').hidden = false;
-    document.getElementById('safari').hidden = true;
-  }
-</script>
+<script src="/phone-setup.js"></script>
 </body></html>

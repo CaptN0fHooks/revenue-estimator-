@@ -20,6 +20,7 @@ ol{margin:6px 0 0;padding-left:20px} ul.b{margin:4px 0;padding-left:18px;color:#
   <li><b>Chrome:</b> tap <b>Download</b>, then save it to <b>Files › Downloads</b>. Open the <b>Files</b> app and tap <b>RevenueEstimatorHome.crt</b>. If no profile appears, do just this step in Safari.</li></ul></li>
 <li>Open <b>Settings</b>, tap <b>Profile Downloaded</b> near the top, then <b>Install</b>.</li>
 <li>Go to <b>Settings › General › About › Certificate Trust Settings</b> and turn on <b>Revenue Estimator Home CA</b>.</li></ol>
+<p class="muted">Certificate SHA-256 fingerprint (compare on the phone under <b>More Details</b> before installing):<br><code style="word-break:break-all">{{FINGERPRINT}}</code></p>
 <p style="color:#57606a;font-size:14px">This certificate was created on this PC and works only for this app. It lets your phone talk to the PC over an encrypted connection.</p></div></div>
 
 <div class="step">{{APP_QR}}<div><div class="n">Step 2: Open the app and add it to your Home Screen</div>
@@ -36,4 +37,5 @@ ol{margin:6px 0 0;padding-left:20px} ul.b{margin:4px 0;padding-left:18px;color:#
 <form method="post" action="/setup/new-code" style="display:inline"><button>Make a new code</button></form></p>
 <p style="color:#57606a;font-size:14px"><b>Windows Firewall:</b> the first time you start the app, Windows asks whether to allow it. Choose <b>Private networks</b>. If the phone can't connect, open <i>Windows Security › Firewall › Allow an app</i> and allow <code>revenue-estimator.exe</code> on Private networks. Your home Wi-Fi should also be set as a <b>Private</b> network in Windows.</p>
 </div></div>
+<p class="muted">Revenue Estimator {{VERSION}}</p>
 </body></html>

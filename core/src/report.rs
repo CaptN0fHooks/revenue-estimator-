@@ -56,8 +56,18 @@ fn money(v: f64) -> String {
 }
 
 fn signed(v: f64, hours: bool) -> String {
-    let sign = if v > 0.0 { "+" } else if v < 0.0 { "-" } else { "" };
-    if hours { format!("{sign}{:.2} h", v.abs()) } else { format!("{sign}{}", m(v.abs())) }
+    let sign = if v > 0.0 {
+        "+"
+    } else if v < 0.0 {
+        "-"
+    } else {
+        ""
+    };
+    if hours {
+        format!("{sign}{:.2} h", v.abs())
+    } else {
+        format!("{sign}{}", m(v.abs()))
+    }
 }
 
 fn val(v: Option<f64>, hours: bool) -> String {
@@ -114,11 +124,19 @@ pub fn file_name(stub: &Paystub, ext: &str) -> String {
 }
 
 fn title_of(f: &Check) -> &str {
-    if f.payroll_title.is_empty() { &f.title } else { &f.payroll_title }
+    if f.payroll_title.is_empty() {
+        &f.title
+    } else {
+        &f.payroll_title
+    }
 }
 
 fn detail_of(f: &Check) -> &str {
-    if f.payroll_title.is_empty() { &f.detail } else { &f.payroll_detail }
+    if f.payroll_title.is_empty() {
+        &f.detail
+    } else {
+        &f.payroll_detail
+    }
 }
 
 // ---------------------------------------------------------------- page flow
@@ -242,11 +260,15 @@ impl Flow {
         self.need(16.0 + 22.0);
         draw_head(self);
         for (cells, fill) in rows {
-            let wrapped: Vec<(Vec<String>, Vec<String>)> = cells.iter().zip(cols).map(|(c, col)| {
-                let main = pdf::wrap(&c.text, col.w - pad * 2.0, size, c.bold);
-                let sub = c.sub.as_ref().map(|(s, _)| pdf::wrap(s, col.w - pad * 2.0, size - 1.2, false)).unwrap_or_default();
-                (main, sub)
-            }).collect();
+            let wrapped: Vec<(Vec<String>, Vec<String>)> = cells
+                .iter()
+                .zip(cols)
+                .map(|(c, col)| {
+                    let main = pdf::wrap(&c.text, col.w - pad * 2.0, size, c.bold);
+                    let sub = c.sub.as_ref().map(|(s, _)| pdf::wrap(s, col.w - pad * 2.0, size - 1.2, false)).unwrap_or_default();
+                    (main, sub)
+                })
+                .collect();
             let lines = wrapped.iter().map(|(a, b)| a.len() as f32 * lead + b.len() as f32 * (lead - 1.4)).fold(0.0, f32::max);
             let h = lines + 7.0;
             if self.need(h) {
@@ -298,7 +320,11 @@ pub fn report_pdf(stub: &Paystub, settings: &Settings, shifts: &[Shift], prepare
     let c = compare(stub, settings, shifts);
     let employee = if stub.employee.trim().is_empty() { "—".to_string() } else { stub.employee.trim().to_string() };
     let title = format!("Paycheck review {} – {}", employee, period_text(&c));
-    let mut f = Flow { pdf: Pdf::new(&title), y: TOP, running: format!("Paycheck review · {} · Pay period {} · Pay date {}", employee, period_text(&c), fmt_date(c.pay_date)) };
+    let mut f = Flow {
+        pdf: Pdf::new(&title),
+        y: TOP,
+        running: format!("Paycheck review · {} · Pay period {} · Pay date {}", employee, period_text(&c), fmt_date(c.pay_date)),
+    };
     f.new_page();
 
     // ---- title block
@@ -320,7 +346,14 @@ pub fn report_pdf(stub: &Paystub, settings: &Settings, shifts: &[Shift], prepare
         ("PAY PERIOD", period_text(&c)),
         ("PAY DATE", fmt_date(c.pay_date)),
         ("DAYS IN TIME LOG", days),
-        ("TAX STATUS ON STUB", format!("Fed {} · CA {}", if stub.fed_status.is_empty() { "—" } else { &stub.fed_status }, if stub.ca_status.is_empty() { "—" } else { &stub.ca_status })),
+        (
+            "TAX STATUS ON STUB",
+            format!(
+                "Fed {} · CA {}",
+                if stub.fed_status.is_empty() { "—" } else { &stub.fed_status },
+                if stub.ca_status.is_empty() { "—" } else { &stub.ca_status }
+            ),
+        ),
     ];
     let cw4 = CW / 4.0;
     for rowi in 0..2 {
@@ -342,15 +375,37 @@ pub fn report_pdf(stub: &Paystub, settings: &Settings, shifts: &[Shift], prepare
 
     // ---- summary boxes
     let d = c.actual_net.map(|a| a - c.estimate_net);
-    let dcol = match c.status.as_str() { "match" => GREEN, "minor" => AMBER, _ => RED };
+    let dcol = match c.status.as_str() {
+        "match" => GREEN,
+        "minor" => AMBER,
+        _ => RED,
+    };
     let actions = c.flags.iter().filter(|x| x.status == Status::Issue).count();
     let verifies = c.flags.iter().filter(|x| x.status == Status::Warn).count();
     let boxes = [
         ("NET PAY, TIME-LOG ESTIMATE", money(c.estimate_net), format!("Gross {}", money(c.estimate_gross)), INK),
         ("NET PAY, PAYSTUB", val(c.actual_net, false), format!("Gross {}", val(c.actual_gross, false)), INK),
-        ("DIFFERENCE (PAYSTUB − ESTIMATE)", d.map(|d| signed((d * 100.0).round() / 100.0, false)).unwrap_or("—".into()),
-            match (c.actual_gross, d) { (Some(g), Some(_)) => format!("Gross {}", signed(((g - c.estimate_gross) * 100.0).round() / 100.0, false)), _ => String::new() }, dcol),
-        ("ITEMS FOR PAYROLL", format!("{}", actions + verifies), format!("{actions} action · {verifies} verify"), if actions > 0 { RED } else if verifies > 0 { AMBER } else { GREEN }),
+        (
+            "DIFFERENCE (PAYSTUB − ESTIMATE)",
+            d.map(|d| signed((d * 100.0).round() / 100.0, false)).unwrap_or("—".into()),
+            match (c.actual_gross, d) {
+                (Some(g), Some(_)) => format!("Gross {}", signed(((g - c.estimate_gross) * 100.0).round() / 100.0, false)),
+                _ => String::new(),
+            },
+            dcol,
+        ),
+        (
+            "ITEMS FOR PAYROLL",
+            format!("{}", actions + verifies),
+            format!("{actions} action · {verifies} verify"),
+            if actions > 0 {
+                RED
+            } else if verifies > 0 {
+                AMBER
+            } else {
+                GREEN
+            },
+        ),
     ];
     let bw = (CW - 3.0 * 8.0) / 4.0;
     let bh = 56.0;
@@ -366,7 +421,11 @@ pub fn report_pdf(stub: &Paystub, settings: &Settings, shifts: &[Shift], prepare
     f.y -= bh + 10.0;
 
     // result banner
-    let (bfg, bbg) = match c.status.as_str() { "match" => (GREEN, GREEN_BG), "minor" => (AMBER, AMBER_BG), _ => (RED, RED_BG) };
+    let (bfg, bbg) = match c.status.as_str() {
+        "match" => (GREEN, GREEN_BG),
+        "minor" => (AMBER, AMBER_BG),
+        _ => (RED, RED_BG),
+    };
     f.pdf.fill_rect(ML, f.y - 24.0, CW, 24.0, bbg);
     f.pdf.fill_rect(ML, f.y - 24.0, 3.0, 24.0, bfg);
     f.pdf.text(ML + 12.0, f.y - 15.5, 11.0, true, bfg, &summary_line(&c));
@@ -446,22 +505,39 @@ pub fn report_pdf(stub: &Paystub, settings: &Settings, shifts: &[Shift], prepare
 
     // ---- line by line
     f.h2("Line-by-line comparison");
-    let cols = [col("ITEM", 196.0, Align::L), col("TIME-LOG ESTIMATE", 88.0, Align::R), col("PAYSTUB", 82.0, Align::R), col("DIFFERENCE", 82.0, Align::R), col("RESULT", 64.0, Align::R)];
-    let rows = c.rows.iter().map(|r| {
-        let hours = r.unit == "hours";
-        let (lab, lc) = result_label(&r.status);
-        let total = r.segment == "Gross pay" || r.segment.starts_with("Net pay");
-        let mut first = cell(r.segment.clone()).sub(r.note.clone(), MUTED);
-        let mut e = cell(val(r.estimate, hours));
-        let mut a = cell(val(r.actual, hours));
-        if total {
-            first = first.bold();
-            e = e.bold();
-            a = a.bold();
-        }
-        let diff = match r.diff { Some(d) if d.abs() > 0.004 => signed(d, hours), Some(_) => "0.00".into(), None => "—".into() };
-        (vec![first, e, a, cell(diff).color(if r.status == "match" { INK } else { lc }), cell(lab).color(lc).bold()], if total { Some(GRAY_BG) } else { None })
-    }).collect();
+    let cols = [
+        col("ITEM", 196.0, Align::L),
+        col("TIME-LOG ESTIMATE", 88.0, Align::R),
+        col("PAYSTUB", 82.0, Align::R),
+        col("DIFFERENCE", 82.0, Align::R),
+        col("RESULT", 64.0, Align::R),
+    ];
+    let rows = c
+        .rows
+        .iter()
+        .map(|r| {
+            let hours = r.unit == "hours";
+            let (lab, lc) = result_label(&r.status);
+            let total = r.segment == "Gross pay" || r.segment.starts_with("Net pay");
+            let mut first = cell(r.segment.clone()).sub(r.note.clone(), MUTED);
+            let mut e = cell(val(r.estimate, hours));
+            let mut a = cell(val(r.actual, hours));
+            if total {
+                first = first.bold();
+                e = e.bold();
+                a = a.bold();
+            }
+            let diff = match r.diff {
+                Some(d) if d.abs() > 0.004 => signed(d, hours),
+                Some(_) => "0.00".into(),
+                None => "—".into(),
+            };
+            (
+                vec![first, e, a, cell(diff).color(if r.status == "match" { INK } else { lc }), cell(lab).color(lc).bold()],
+                if total { Some(GRAY_BG) } else { None },
+            )
+        })
+        .collect();
     f.table(&cols, rows);
     f.gap(4.0);
     f.para("Match: within $0.05 or 0.05 h.  Minor: rounding-size (up to $2 or 1%, or 0.25 h).  Review: larger difference.", 7.8, false, MUTED);
@@ -480,10 +556,14 @@ pub fn report_pdf(stub: &Paystub, settings: &Settings, shifts: &[Shift], prepare
     // ---- accounted for
     f.h2("Items accounted for");
     let cols = [col("ITEM", 170.0, Align::L), col("TIME LOG", 150.0, Align::L), col("PAYSTUB", 128.0, Align::L), col("RESULT", 64.0, Align::R)];
-    let rows = c.accounted.iter().map(|a| {
-        let (lab, lc) = accounted_label(&a.status);
-        (vec![cell(a.item.clone()), cell(a.in_log.clone()), cell(a.on_stub.clone()), cell(lab).color(lc).bold()], None)
-    }).collect();
+    let rows = c
+        .accounted
+        .iter()
+        .map(|a| {
+            let (lab, lc) = accounted_label(&a.status);
+            (vec![cell(a.item.clone()), cell(a.in_log.clone()), cell(a.on_stub.clone()), cell(lab).color(lc).bold()], None)
+        })
+        .collect();
     f.table(&cols, rows);
 
     // ---- daily log
@@ -491,28 +571,61 @@ pub fn report_pdf(stub: &Paystub, settings: &Settings, shifts: &[Shift], prepare
     if c.days.is_empty() {
         f.para("No shifts were logged in this pay period.", 9.0, false, INK);
     } else {
-        let cols = [col("DATE", 58.0, Align::L), col("PUNCHES", 158.0, Align::L), col("HOURS", 40.0, Align::R), col("REG", 36.0, Align::R), col("OT", 34.0, Align::R), col("DT", 32.0, Align::R),
-            col("CASH TIPS", 50.0, Align::R), col("CARD TIPS", 50.0, Align::R), col("SLIPS", 54.0, Align::R)];
+        let cols = [
+            col("DATE", 58.0, Align::L),
+            col("PUNCHES", 158.0, Align::L),
+            col("HOURS", 40.0, Align::R),
+            col("REG", 36.0, Align::R),
+            col("OT", 34.0, Align::R),
+            col("DT", 32.0, Align::R),
+            col("CASH TIPS", 50.0, Align::R),
+            col("CARD TIPS", 50.0, Align::R),
+            col("SLIPS", 54.0, Align::R),
+        ];
         let hrs = |v: f64| if v.abs() < 0.005 { "—".to_string() } else { format!("{v:.2}") };
         let tip = |v: f64| if v.abs() < 0.005 { "—".to_string() } else { money(v) };
-        let mut rows: Vec<(Vec<Cell>, Option<Rgb>)> = c.days.iter().map(|x| {
-            let slips = match (x.checkout_slip, x.clockout_slip) { (true, true) => "Both", (true, false) => "Checkout", (false, true) => "Clock-out", _ => "None" };
-            let punches = if x.punches.is_empty() { "—".to_string() } else { x.punches.join("\n") };
-            (vec![
-                cell(x.date.format("%a %-m/%-d").to_string()),
-                cell(punches).sub(x.flags.join(" "), AMBER),
-                cell(format!("{:.2}", x.hours)), cell(hrs(x.regular_hours)), cell(hrs(x.overtime_hours)), cell(hrs(x.double_time_hours)),
-                cell(tip(x.cash_tips)), cell(tip(x.card_tips)), cell(slips).color(if slips == "None" { AMBER } else { INK }),
-            ], None)
-        }).collect();
+        let mut rows: Vec<(Vec<Cell>, Option<Rgb>)> = c
+            .days
+            .iter()
+            .map(|x| {
+                let slips = match (x.checkout_slip, x.clockout_slip) {
+                    (true, true) => "Both",
+                    (true, false) => "Checkout",
+                    (false, true) => "Clock-out",
+                    _ => "None",
+                };
+                let punches = if x.punches.is_empty() { "—".to_string() } else { x.punches.join("\n") };
+                (
+                    vec![
+                        cell(x.date.format("%a %-m/%-d").to_string()),
+                        cell(punches).sub(x.flags.join(" "), AMBER),
+                        cell(format!("{:.2}", x.hours)),
+                        cell(hrs(x.regular_hours)),
+                        cell(hrs(x.overtime_hours)),
+                        cell(hrs(x.double_time_hours)),
+                        cell(tip(x.cash_tips)),
+                        cell(tip(x.card_tips)),
+                        cell(slips).color(if slips == "None" { AMBER } else { INK }),
+                    ],
+                    None,
+                )
+            })
+            .collect();
         let sum = |g: fn(&crate::paystub::CompareDay) -> f64| c.days.iter().map(g).sum::<f64>();
-        rows.push((vec![
-            cell("Total").bold(), cell(format!("{} day{}", c.days.len(), if c.days.len() == 1 { "" } else { "s" })).bold(),
-            cell(format!("{:.2}", sum(|x| x.hours))).bold(), cell(format!("{:.2}", sum(|x| x.regular_hours))).bold(),
-            cell(format!("{:.2}", sum(|x| x.overtime_hours))).bold(), cell(format!("{:.2}", sum(|x| x.double_time_hours))).bold(),
-            cell(money(sum(|x| x.cash_tips))).bold(), cell(money(sum(|x| x.card_tips))).bold(),
-            cell(format!("{}/{}", c.days.iter().filter(|x| x.checkout_slip && x.clockout_slip).count(), c.days.len())).bold(),
-        ], Some(GRAY_BG)));
+        rows.push((
+            vec![
+                cell("Total").bold(),
+                cell(format!("{} day{}", c.days.len(), if c.days.len() == 1 { "" } else { "s" })).bold(),
+                cell(format!("{:.2}", sum(|x| x.hours))).bold(),
+                cell(format!("{:.2}", sum(|x| x.regular_hours))).bold(),
+                cell(format!("{:.2}", sum(|x| x.overtime_hours))).bold(),
+                cell(format!("{:.2}", sum(|x| x.double_time_hours))).bold(),
+                cell(money(sum(|x| x.cash_tips))).bold(),
+                cell(money(sum(|x| x.card_tips))).bold(),
+                cell(format!("{}/{}", c.days.iter().filter(|x| x.checkout_slip && x.clockout_slip).count(), c.days.len())).bold(),
+            ],
+            Some(GRAY_BG),
+        ));
         f.table(&cols, rows);
         f.gap(4.0);
         f.para("Times are as recorded by the employee at clock-in and clock-out. Hours exclude unpaid breaks. Slips: photos of the checkout slip and clock-out slip kept for that day.", 7.8, false, MUTED);
@@ -563,7 +676,7 @@ This report was prepared by the employee from their own time records using an au
     // ---- appendix: slip photos, two per page side by side
     let mut imgs: Vec<(String, usize, u32, u32)> = Vec::new();
     let mut ph: Vec<&PhotoIn> = photos.iter().collect();
-    ph.sort_by(|a, b| (a.date, a.kind != "checkout").cmp(&(b.date, b.kind != "checkout")));
+    ph.sort_by_key(|p| (p.date, p.kind != "checkout"));
     for p in ph {
         if let Some((idx, w, h)) = f.pdf.add_jpeg(&p.data) {
             let kind = if p.kind == "checkout" { "Checkout slip" } else { "Clock-out slip" };
@@ -606,7 +719,11 @@ This report was prepared by the employee from their own time records using an au
 fn csv_field(s: &str) -> String {
     // Neutralize spreadsheet formulas, then quote.
     let s = if s.starts_with(['=', '+', '@']) || (s.starts_with('-') && s.parse::<f64>().is_err()) { format!("'{s}") } else { s.to_string() };
-    if s.contains([',', '"', '\n', '\r']) { format!("\"{}\"", s.replace('"', "\"\"")) } else { s }
+    if s.contains([',', '"', '\n', '\r']) {
+        format!("\"{}\"", s.replace('"', "\"\""))
+    } else {
+        s
+    }
 }
 
 fn csv_row(out: &mut String, cells: &[String]) {
@@ -640,13 +757,21 @@ pub fn report_csv(stub: &Paystub, settings: &Settings, shifts: &[Shift], prepare
 
     csv_row(&mut o, &["Line".into(), "Unit".into(), "Time-log estimate".into(), "Paystub".into(), "Difference".into(), "Result".into(), "Note".into()]);
     for r in &c.rows {
-        csv_row(&mut o, &[r.segment.clone(), r.unit.clone(), num(r.estimate), num(r.actual), num(r.diff), result_label(&r.status).0.replace('—', ""), r.note.clone()]);
+        csv_row(
+            &mut o,
+            &[r.segment.clone(), r.unit.clone(), num(r.estimate), num(r.actual), num(r.diff), result_label(&r.status).0.replace('—', ""), r.note.clone()],
+        );
     }
     o.push_str("\r\n");
 
     csv_row(&mut o, &["Severity".into(), "Area".into(), "Item".into(), "Estimated amount".into(), "Detail".into()]);
     for x in &c.flags {
-        let sev = match x.status { Status::Issue => "ACTION", Status::Warn => "VERIFY", Status::Ok => "OK", Status::Info => "NOTE" };
+        let sev = match x.status {
+            Status::Issue => "ACTION",
+            Status::Warn => "VERIFY",
+            Status::Ok => "OK",
+            Status::Info => "NOTE",
+        };
         csv_row(&mut o, &[sev.into(), x.area.clone(), title_of(x).into(), num(x.amount), detail_of(x).into()]);
     }
     o.push_str("\r\n");
@@ -657,11 +782,43 @@ pub fn report_csv(stub: &Paystub, settings: &Settings, shifts: &[Shift], prepare
     }
     o.push_str("\r\n");
 
-    csv_row(&mut o, &["Date".into(), "Punches".into(), "Break minutes".into(), "Hours".into(), "Regular".into(), "OT".into(), "DT".into(), "Gross".into(), "Cash tips".into(), "Card tips".into(), "Checkout slip".into(), "Clock-out slip".into(), "Flags".into()]);
+    csv_row(
+        &mut o,
+        &[
+            "Date".into(),
+            "Punches".into(),
+            "Break minutes".into(),
+            "Hours".into(),
+            "Regular".into(),
+            "OT".into(),
+            "DT".into(),
+            "Gross".into(),
+            "Cash tips".into(),
+            "Card tips".into(),
+            "Checkout slip".into(),
+            "Clock-out slip".into(),
+            "Flags".into(),
+        ],
+    );
     for d in &c.days {
-        csv_row(&mut o, &[d.date.format("%Y-%m-%d").to_string(), d.punches.iter().map(|p| p.replace('\n', ", ")).collect::<Vec<_>>().join("; "), format!("{:.0}", d.break_minutes), format!("{:.2}", d.hours), format!("{:.2}", d.regular_hours),
-            format!("{:.2}", d.overtime_hours), format!("{:.2}", d.double_time_hours), format!("{:.2}", d.gross), format!("{:.2}", d.cash_tips), format!("{:.2}", d.card_tips),
-            (if d.checkout_slip { "yes" } else { "no" }).into(), (if d.clockout_slip { "yes" } else { "no" }).into(), d.flags.join(" ")]);
+        csv_row(
+            &mut o,
+            &[
+                d.date.format("%Y-%m-%d").to_string(),
+                d.punches.iter().map(|p| p.replace('\n', ", ")).collect::<Vec<_>>().join("; "),
+                format!("{:.0}", d.break_minutes),
+                format!("{:.2}", d.hours),
+                format!("{:.2}", d.regular_hours),
+                format!("{:.2}", d.overtime_hours),
+                format!("{:.2}", d.double_time_hours),
+                format!("{:.2}", d.gross),
+                format!("{:.2}", d.cash_tips),
+                format!("{:.2}", d.card_tips),
+                (if d.checkout_slip { "yes" } else { "no" }).into(),
+                (if d.clockout_slip { "yes" } else { "no" }).into(),
+                d.flags.join(" "),
+            ],
+        );
     }
     o
 }
@@ -680,7 +837,8 @@ mod tests {
             "clock_out": d.and_hms_opt(to.0, to.1, 0).unwrap(),
             "card_tips": 20.0,
             "photos": [{"id": format!("p{day}"), "kind": "checkout"}],
-        })).unwrap()
+        }))
+        .unwrap()
     }
 
     fn stub() -> Paystub {

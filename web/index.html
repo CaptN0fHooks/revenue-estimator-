@@ -166,7 +166,7 @@
 </dialog>
 
 <dialog id="viewer" class="viewer">
-  <div class="toolbar"><b id="viewerTitle">Photo</b><button class="small" onclick="this.closest('dialog').close()">Close</button></div>
+  <div class="toolbar"><b id="viewerTitle">Photo</b><button class="small" data-close>Close</button></div>
   <img id="viewerImg" alt="Slip photo">
   <div class="btnrow"><button type="button" class="danger small" id="viewerDelete">Remove photo</button></div>
 </dialog>
@@ -174,7 +174,7 @@
 <input type="file" id="stubInput" hidden>
 
 <dialog id="stubDlg">
-  <div class="toolbar"><b id="stubTitle">Paystub</b><button class="small" onclick="this.closest('dialog').close()">Close</button></div>
+  <div class="toolbar"><b id="stubTitle">Paystub</b><button class="small" data-close>Close</button></div>
   <div id="stubBody"></div>
   <div class="btnrow" style="flex-wrap:wrap">
     <button type="button" class="small" id="stubView">View file</button>
@@ -187,13 +187,13 @@
 </dialog>
 
 <dialog id="cmpDlg">
-  <div class="toolbar"><b id="cmpTitle">Estimate vs actual</b><button class="small" onclick="this.closest('dialog').close()">Close</button></div>
+  <div class="toolbar"><b id="cmpTitle">Estimate vs actual</b><button class="small" data-close>Close</button></div>
   <div id="cmpBody"></div>
   <div class="btnrow"><button type="button" class="primary" id="cmpExport">Export report</button><button type="button" class="small" id="cmpReview">Open full paystub review</button></div>
 </dialog>
 
 <dialog id="exportDlg">
-  <div class="toolbar"><b>Export report</b><button class="small" onclick="this.closest('dialog').close()">Close</button></div>
+  <div class="toolbar"><b>Export report</b><button class="small" data-close>Close</button></div>
   <p class="muted" id="exportWhat"></p>
   <label class="check-row"><input type="checkbox" id="exportPhotos" checked> <span id="exportPhotosLabel">Include slip photos</span></label>
   <div class="btnrow">

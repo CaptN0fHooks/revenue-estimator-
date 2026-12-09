@@ -178,7 +178,7 @@ async function uploadPhotos() {
       if (have.has(p.id)) continue;
       const rec = await photoGet(p.id).catch(() => null);
       if (!rec) continue;
-      const q = `?date=${s.clock_in.slice(0, 10)}&kind=${p.kind}`;
+      const q = `?date=${encodeURIComponent(s.clock_in.slice(0, 10))}&kind=${encodeURIComponent(p.kind)}`;
       const up = await fetch('/api/photos/' + p.id + q, { method: 'PUT', headers: { 'x-pair-code': code, 'content-type': 'image/jpeg' }, body: rec.blob });
       if (up.ok) { rec.uploaded = true; await photoPut(rec); sent++; }
     }
@@ -195,8 +195,8 @@ async function uploadPhotos() {
 }
 
 function thumbs(s, opts = {}) {
-  return (s.photos || []).map(p => `<button type="button" class="thumb" data-photo="${p.id}" data-shift="${s.id}">
-    <img alt="${KIND[p.kind] || 'Photo'}" data-src="${p.id}"><span>${KIND[p.kind] || 'Photo'}</span></button>`).join('');
+  return (s.photos || []).map(p => `<button type="button" class="thumb" data-photo="${esc(p.id)}" data-shift="${esc(s.id)}">
+    <img alt="${KIND[p.kind] || 'Photo'}" data-src="${esc(p.id)}"><span>${KIND[p.kind] || 'Photo'}</span></button>`).join('');
 }
 async function fillThumbs(root) {
   for (const img of root.querySelectorAll('img[data-src]')) {
@@ -229,8 +229,8 @@ function renderSlips() {
   const has = k => (s.photos || []).some(p => p.kind === k);
   box.innerHTML = `<div class="card"><div class="toolbar"><b>Today's slips</b><span class="muted">${(s.photos || []).length} photo${(s.photos || []).length === 1 ? '' : 's'}</span></div>
     <div class="thumbs">${thumbs(s)}
-      ${has('checkout') ? '' : `<button type="button" class="thumb add" data-add="checkout" data-shift="${s.id}">📷<span>Add checkout slip</span></button>`}
-      ${has('clockout') ? '' : `<button type="button" class="thumb add" data-add="clockout" data-shift="${s.id}">📷<span>Add clock-out slip</span></button>`}
+      ${has('checkout') ? '' : `<button type="button" class="thumb add" data-add="checkout" data-shift="${esc(s.id)}">📷<span>Add checkout slip</span></button>`}
+      ${has('clockout') ? '' : `<button type="button" class="thumb add" data-add="clockout" data-shift="${esc(s.id)}">📷<span>Add clock-out slip</span></button>`}
     </div></div>`;
   fillThumbs(box);
 }
@@ -251,7 +251,7 @@ function loadPdfJs() {
 // PDF -> printed text rows, top to bottom, left to right.
 async function pdfLines(blob) {
   const lib = await loadPdfJs();
-  const doc = await lib.getDocument({ data: new Uint8Array(await blob.arrayBuffer()) }).promise;
+  const doc = await lib.getDocument({ data: new Uint8Array(await blob.arrayBuffer()), isEvalSupported: false }).promise;
   const out = [];
   for (let n = 1; n <= Math.min(doc.numPages, 4); n++) {
     const page = await doc.getPage(n);
@@ -324,7 +324,7 @@ function renderStubs() {
   $('#stubList').innerHTML = list.map(rec => {
     const rv = reviewOf(rec), st = rec.stub;
     const cls = !rv ? '' : rv.issues ? 'issue' : rv.warnings ? 'warn' : 'ok';
-    return `<button class="card shift" data-stub="${rec.id}"><span>
+    return `<button class="card shift" data-stub="${esc(rec.id)}"><span>
       <span class="t"><b>${st.pay_date ? 'Pay date ' + fmtDate(st.pay_date, { month: 'short', day: 'numeric', year: 'numeric' }) : 'Paystub (no date yet)'}</b></span>
       <div class="m">${st.net != null ? 'Net ' + money(st.net) : ''}${st.gross != null ? ' · gross ' + money(st.gross) : ''}${rec.file_name ? ' · ' + esc(rec.file_name) : ''}</div>
       ${rv ? `<div class="badge ${cls}">${ICON[cls] || ''} ${esc(rv.headline)}</div>` : ''}</span><span>›</span></button>`;
@@ -454,7 +454,7 @@ function renderCompare() {
     const c = compareOf(rec); if (!c) return '';
     const cls = DOT[c.status];
     const d = c.actual_net != null ? c.actual_net - c.estimate_net : null;
-    return `<button class="card cmpcard shift" data-cmp="${rec.id}"><span style="flex:1">
+    return `<button class="card cmpcard shift" data-cmp="${esc(rec.id)}"><span style="flex:1">
       <div class="toolbar"><b>${fmtDate(c.period_start, { month: 'numeric', day: 'numeric' })}–${fmtDate(c.period_end, { month: 'numeric', day: 'numeric' })}</b><span class="muted">paid ${c.pay_date ? fmtDate(c.pay_date, { month: 'short', day: 'numeric' }) : '?'}</span></div>
       <div class="vs"><div><span class="k">Estimated</span><b>${money(c.estimate_net)}</b></div><div><span class="k">Actual</span><b>${c.actual_net != null ? money(c.actual_net) : '—'}</b></div><div><span class="k">Difference</span><b class="d ${cls}">${d == null ? '—' : signed(Math.round(d * 100) / 100, 'money')}</b></div></div>
       <div class="badge ${cls}">${{ ok: '✓', warn: '!', issue: '✕', info: 'ℹ' }[cls]} ${esc(c.headline)}${c.red ? ` · ${c.red} red` : ''}${c.yellow ? ` · ${c.yellow} yellow` : ''}</div>
@@ -496,6 +496,9 @@ function openCompare(id) {
   $('#cmpExport').onclick = () => openExport(rec, c);
   $('#cmpDlg').showModal();
 }
+
+// Close buttons in dialogs (no inline handlers: the Content-Security-Policy forbids them).
+document.addEventListener('click', e => { const b = e.target.closest('[data-close]'); if (b) b.closest('dialog')?.close(); });
 
 // ------------------------------------------------------------ export report
 // Slip photos attached to shifts in the comparison's pay period.
@@ -650,7 +653,7 @@ function renderShifts() {
     return `<div class="day"><span>${fmtDate(d)}${info && info.seventh_day ? ' · 7th day' : ''}</span><span>${info ? money(info.money.gross) : ''}</span></div>` +
       byDay[d].sort((a, b) => a.clock_in < b.clock_in ? -1 : 1).map(s => {
         const brk = s.breaks.length ? ` · ${s.breaks.length} meal` : '';
-        return `<button class="card shift" data-edit="${s.id}"><span><span class="t">${fmtTime(s.clock_in)} – ${s.clock_out ? fmtTime(s.clock_out) : 'now'}</span>
+        return `<button class="card shift" data-edit="${esc(s.id)}"><span><span class="t">${fmtTime(s.clock_in)} – ${s.clock_out ? fmtTime(s.clock_out) : 'now'}</span>
           <div class="m">${info ? hm(info.money.hours) + ' h' : ''}${brk}${s.tips ? ' · ' + money(s.tips) + ' cash tips' : ''}${s.card_tips ? ' · ' + money(s.card_tips) + ' card tips' : ''}${s.premium_hours ? ' · ' + s.premium_hours + ' premium h' : ''}${s.note ? ' · ' + esc(s.note) : ''}${(s.photos || []).length ? ' · 📷 ' + s.photos.length : ''}</div></span><span>›</span></button>`;
       }).join('') + (info && info.flags.length ? info.flags.map(f => `<div class="flag">${esc(f)}</div>`).join('') : '');
   }).join('') : `<p class="muted">No shifts yet. Clock in on the Today tab, or add past shifts here. Tip: add your shifts since your last paystub (${settings.baseline ? fmtDate(settings.baseline.as_of) : ''}) so the pay period total is right.</p>`;
@@ -809,6 +812,8 @@ async function sync() {
       body: JSON.stringify({ settings, settings_updated_at: settingsUpdatedAt, shifts, paystubs }),
     });
     if (r.status === 401) { syncState = { cls: 'bad', text: 'Wrong code', detail: 'The PC rejected the pairing code. Check it on the PC setup page.' }; return renderSync(); }
+    if (r.status === 429) { syncState = { cls: 'bad', text: 'Locked 10 min', detail: 'Too many wrong pairing codes were tried from this phone, so the PC is ignoring it for 10 minutes. Check the code on the PC setup page, wait, and it will sync again on its own.' }; return renderSync(); }
+    if (r.status === 500) { syncState = { cls: 'bad', text: 'PC save failed', detail: 'The PC received your data but could not save it (disk full or no permission). Everything is still on this phone; check the PC window for details.' }; return renderSync(); }
     if (!r.ok) throw new Error('HTTP ' + r.status);
     const data = await r.json();
     // Newest edit wins (also keeps anything changed while the request was in flight)

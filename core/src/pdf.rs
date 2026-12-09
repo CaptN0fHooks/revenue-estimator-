@@ -25,9 +25,21 @@ fn win_ansi(c: char) -> Option<u8> {
     Some(match c {
         '\u{20}'..='\u{7e}' => u as u8,
         '\u{a0}'..='\u{ff}' => u as u8,
-        '€' => 0x80, '‚' => 0x82, '„' => 0x84, '…' => 0x85, '†' => 0x86, '‡' => 0x87,
-        '‰' => 0x89, '‘' => 0x91, '’' => 0x92, '“' => 0x93, '”' => 0x94, '•' => 0x95,
-        '–' => 0x96, '—' => 0x97, '™' => 0x99,
+        '€' => 0x80,
+        '‚' => 0x82,
+        '„' => 0x84,
+        '…' => 0x85,
+        '†' => 0x86,
+        '‡' => 0x87,
+        '‰' => 0x89,
+        '‘' => 0x91,
+        '’' => 0x92,
+        '“' => 0x93,
+        '”' => 0x94,
+        '•' => 0x95,
+        '–' => 0x96,
+        '—' => 0x97,
+        '™' => 0x99,
         '−' | '‑' => b'-',
         '✓' | '✔' => b'v',
         '\t' => b' ',
@@ -121,7 +133,11 @@ pub struct Pdf {
 fn n(v: f32) -> String {
     let s = format!("{:.2}", v);
     let s = s.trim_end_matches('0').trim_end_matches('.');
-    if s == "-0" { "0".into() } else { s.into() }
+    if s == "-0" {
+        "0".into()
+    } else {
+        s.into()
+    }
 }
 
 fn color(c: Rgb) -> String {
@@ -243,12 +259,20 @@ impl Pdf {
         obj(&mut out, &mut offsets, format!("<< /Type /Pages /Count {np} /Kids [{}] >>", kids.join(" ")).as_bytes());
         obj(&mut out, &mut offsets, b"<< /Type /Font /Subtype /Type1 /BaseFont /Helvetica /Encoding /WinAnsiEncoding >>");
         obj(&mut out, &mut offsets, b"<< /Type /Font /Subtype /Type1 /BaseFont /Helvetica-Bold /Encoding /WinAnsiEncoding >>");
-        obj(&mut out, &mut offsets, format!("<< /Title {} /Producer (Revenue Estimator) /CreationDate (D:{}) >>", pdf_string(&encode(&self.title)), created).as_bytes());
+        obj(
+            &mut out,
+            &mut offsets,
+            format!("<< /Title {} /Producer (Revenue Estimator) /CreationDate (D:{}) >>", pdf_string(&encode(&self.title)), created).as_bytes(),
+        );
         for im in &self.images {
             let mut body = format!(
                 "<< /Type /XObject /Subtype /Image /Width {} /Height {} /ColorSpace /{} /BitsPerComponent 8 /Filter /DCTDecode /Length {} >>\nstream\n",
-                im.w, im.h, if im.comps == 1 { "DeviceGray" } else { "DeviceRGB" }, im.data.len()
-            ).into_bytes();
+                im.w,
+                im.h,
+                if im.comps == 1 { "DeviceGray" } else { "DeviceRGB" },
+                im.data.len()
+            )
+            .into_bytes();
             body.extend_from_slice(&im.data);
             body.extend_from_slice(b"\nendstream");
             obj(&mut out, &mut offsets, &body);
@@ -256,7 +280,18 @@ impl Pdf {
         let xobjects: String = (0..ni).map(|i| format!("/Im{i} {} 0 R ", img0 + i)).collect();
         for (i, content) in self.pages.iter().enumerate() {
             let resources = format!("<< /Font << /F1 3 0 R /F2 4 0 R >>{} >>", if ni > 0 { format!(" /XObject << {xobjects}>>") } else { String::new() });
-            obj(&mut out, &mut offsets, format!("<< /Type /Page /Parent 2 0 R /MediaBox [0 0 {} {}] /Resources {} /Contents {} 0 R >>", n(PAGE_W), n(PAGE_H), resources, page0 + i * 2 + 1).as_bytes());
+            obj(
+                &mut out,
+                &mut offsets,
+                format!(
+                    "<< /Type /Page /Parent 2 0 R /MediaBox [0 0 {} {}] /Resources {} /Contents {} 0 R >>",
+                    n(PAGE_W),
+                    n(PAGE_H),
+                    resources,
+                    page0 + i * 2 + 1
+                )
+                .as_bytes(),
+            );
             let mut body = format!("<< /Length {} >>\nstream\n", content.len()).into_bytes();
             body.extend_from_slice(content.as_bytes());
             body.extend_from_slice(b"endstream");

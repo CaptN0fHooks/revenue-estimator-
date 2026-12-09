@@ -179,15 +179,18 @@ impl Money {
         self.fed_qualified_ot_premium += o.fed_qualified_ot_premium;
     }
     fn tidy(mut self) -> Self {
-        for v in [
-            &mut self.hours, &mut self.regular_hours, &mut self.overtime_hours,
-            &mut self.double_time_hours, &mut self.sick_hours_accrued,
-        ] {
+        for v in [&mut self.hours, &mut self.regular_hours, &mut self.overtime_hours, &mut self.double_time_hours, &mut self.sick_hours_accrued] {
             *v = (*v * 100.0).round() / 100.0;
         }
         for v in [
-            &mut self.wages, &mut self.premiums, &mut self.tips, &mut self.card_tips, &mut self.gross,
-            &mut self.taxes, &mut self.net_check, &mut self.take_home,
+            &mut self.wages,
+            &mut self.premiums,
+            &mut self.tips,
+            &mut self.card_tips,
+            &mut self.gross,
+            &mut self.taxes,
+            &mut self.net_check,
+            &mut self.take_home,
             &mut self.fed_qualified_ot_premium,
         ] {
             *v = round2(*v);
@@ -253,12 +256,8 @@ fn hours_between(a: NaiveDateTime, b: NaiveDateTime) -> f64 {
 /// Worked intervals of one shift (clock-in to clock-out minus meal breaks).
 pub(crate) fn work_intervals(s: &Shift, now: NaiveDateTime) -> Vec<(NaiveDateTime, NaiveDateTime)> {
     let end = s.clock_out.unwrap_or(now).max(s.clock_in);
-    let mut breaks: Vec<(NaiveDateTime, NaiveDateTime)> = s
-        .breaks
-        .iter()
-        .map(|b| (b.start.max(s.clock_in), b.end.unwrap_or(now).min(end)))
-        .filter(|(a, b)| b > a)
-        .collect();
+    let mut breaks: Vec<(NaiveDateTime, NaiveDateTime)> =
+        s.breaks.iter().map(|b| (b.start.max(s.clock_in), b.end.unwrap_or(now).min(end))).filter(|(a, b)| b > a).collect();
     breaks.sort();
     let mut out = Vec::new();
     let mut cur = s.clock_in;
@@ -307,16 +306,10 @@ fn break_flags(intervals: &[(NaiveDateTime, NaiveDateTime)], total: f64) -> (u32
 
     if total > 5.0 {
         match real_meals.first() {
-            None if total <= 6.0 => flags.push(
-                "No 30-min meal break. Allowed only if you and your employer agreed to waive it (shift of 6 h or less).".into(),
-            ),
-            None => flags.push(
-                "No 30-min meal break on a shift over 6 h. A missed meal is owed 1 hour of premium pay.".into(),
-            ),
-            Some((before, _)) if *before > 5.0 + 1e-9 => flags.push(format!(
-                "First meal break started after {:.2} h of work (must start by the end of the 5th hour). Possible 1-hour meal premium.",
-                before
-            )),
+            None if total <= 6.0 => flags.push("No 30-min meal break. Allowed only if you and your employer agreed to waive it (shift of 6 h or less).".into()),
+            None => flags.push("No 30-min meal break on a shift over 6 h. A missed meal is owed 1 hour of premium pay.".into()),
+            Some((before, _)) if *before > 5.0 + 1e-9 => flags
+                .push(format!("First meal break started after {:.2} h of work (must start by the end of the 5th hour). Possible 1-hour meal premium.", before)),
             _ => {}
         }
     }
@@ -343,7 +336,9 @@ pub fn compute(settings: &Settings, shifts: &[Shift], now: NaiveDateTime) -> Rep
     let mut notices = Vec::new();
 
     // ---- group work intervals by workday (the date you clocked in)
-    let mut by_day: BTreeMap<NaiveDate, (Vec<(NaiveDateTime, NaiveDateTime)>, f64, f64, bool)> = BTreeMap::new();
+    // per workday: (worked intervals, cash tips, premium hours, still clocked in)
+    type DayAcc = (Vec<(NaiveDateTime, NaiveDateTime)>, f64, f64, bool);
+    let mut by_day: BTreeMap<NaiveDate, DayAcc> = BTreeMap::new();
     let mut card_by_day: BTreeMap<NaiveDate, f64> = BTreeMap::new();
     let mut clocked_in = false;
     let mut on_break = false;
@@ -384,23 +379,16 @@ pub fn compute(settings: &Settings, shifts: &[Shift], now: NaiveDateTime) -> Rep
         weeks.entry(cal.week_start(*d)).or_default().push(*d);
     }
     for (wk, dates) in &weeks {
-        let worked_all_7 = (0..7).all(|i| {
-            by_day
-                .get(&(*wk + Duration::days(i)))
-                .map(|x| x.0.iter().map(|(a, b)| hours_between(*a, *b)).sum::<f64>() > 0.0)
-                .unwrap_or(false)
-        });
+        let worked_all_7 =
+            (0..7).all(|i| by_day.get(&(*wk + Duration::days(i))).map(|x| x.0.iter().map(|(a, b)| hours_between(*a, *b)).sum::<f64>() > 0.0).unwrap_or(false));
         let mut week_regular: f64 = 0.0;
         let mut week_total: f64 = 0.0;
         for d in dates {
             let (iv, tips, prem, inprog) = &by_day[d];
             let h: f64 = iv.iter().map(|(a, b)| hours_between(*a, *b)).sum();
             let seventh = worked_all_7 && (*d - *wk).num_days() == 6;
-            let (mut reg, mut ot, dt) = if seventh {
-                (0.0, h.min(8.0), (h - 8.0).max(0.0))
-            } else {
-                (h.min(8.0), (h - 8.0).clamp(0.0, 4.0), (h - 12.0).max(0.0))
-            };
+            let (mut reg, mut ot, dt) =
+                if seventh { (0.0, h.min(8.0), (h - 8.0).max(0.0)) } else { (h.min(8.0), (h - 8.0).clamp(0.0, 4.0), (h - 12.0).max(0.0)) };
             // weekly: straight-time hours past 40 become overtime
             let room = (40.0 - week_regular).max(0.0);
             if reg > room {
@@ -414,11 +402,23 @@ pub fn compute(settings: &Settings, shifts: &[Shift], now: NaiveDateTime) -> Rep
             week_total += h;
             let flsa_after = (week_total - 40.0_f64).max(0.0);
             let (rest, flags) = break_flags(iv, h);
-            days.insert(*d, DayWork {
-                hours: h, reg, ot, dt, tips: *tips, card: card_by_day.get(d).copied().unwrap_or(0.0), prem_h: *prem, in_progress: *inprog,
-                seventh, rest, flags,
-                flsa_ot_premium: (flsa_after - flsa_before) * 0.5 * rate,
-            });
+            days.insert(
+                *d,
+                DayWork {
+                    hours: h,
+                    reg,
+                    ot,
+                    dt,
+                    tips: *tips,
+                    card: card_by_day.get(d).copied().unwrap_or(0.0),
+                    prem_h: *prem,
+                    in_progress: *inprog,
+                    seventh,
+                    rest,
+                    flags,
+                    flsa_ot_premium: (flsa_after - flsa_before) * 0.5 * rate,
+                },
+            );
         }
     }
 
@@ -452,10 +452,7 @@ pub fn compute(settings: &Settings, shifts: &[Shift], now: NaiveDateTime) -> Rep
             notices.push(format!("Paychecks dated {}. {}", pay_date.year(), tables.provisional_note));
         }
         if rate < tables.ca_min_wage {
-            notices.push(format!(
-                "Base rate ${rate:.2} is below the California minimum wage (${:.2}) for {}.",
-                tables.ca_min_wage, tables.year
-            ));
+            notices.push(format!("Base rate ${rate:.2} is below the California minimum wage (${:.2}) for {}.", tables.ca_min_wage, tables.year));
         }
         let counts = dates.iter().all(|d| after_baseline(*d));
         let ytd_before = if counts { *ytd_wages.get(&pay_date.year()).unwrap_or(&0.0) } else { 0.0 };
@@ -468,15 +465,18 @@ pub fn compute(settings: &Settings, shifts: &[Shift], now: NaiveDateTime) -> Rep
             let premiums = w.prem_h * rate;
             let gross = wages + premiums + w.tips + w.card;
             cum_gross += gross;
-            let wh = withhold(&tables, &WithholdingInputs {
-                gross: round2(cum_gross),
-                periods_per_year: 365.0_f64.div_euclid(settings.period_days as f64).max(1.0),
-                ytd_ss_wages: ytd_before,
-                ytd_medicare_wages: ytd_before,
-                ca_allowances: settings.ca_allowances,
-                fed_extra_per_period: settings.fed_extra_per_period,
-                ca_extra_per_period: settings.ca_extra_per_period,
-            });
+            let wh = withhold(
+                &tables,
+                &WithholdingInputs {
+                    gross: round2(cum_gross),
+                    periods_per_year: 365.0_f64.div_euclid(settings.period_days as f64).max(1.0),
+                    ytd_ss_wages: ytd_before,
+                    ytd_medicare_wages: ytd_before,
+                    ca_allowances: settings.ca_allowances,
+                    fed_extra_per_period: settings.fed_extra_per_period,
+                    ca_extra_per_period: settings.ca_extra_per_period,
+                },
+            );
             let day_wh = wh.sub(&cum_wh);
             cum_wh = wh;
             let taxes = day_wh.total();
@@ -500,14 +500,10 @@ pub fn compute(settings: &Settings, shifts: &[Shift], now: NaiveDateTime) -> Rep
             .tidy();
             pm.add(&m);
             paid_on.insert(*d, pay_date);
-            day_results.insert(*d, DayResult {
-                date: *d,
-                in_progress: w.in_progress,
-                seventh_day: w.seventh,
-                money: m,
-                rest_breaks_owed: w.rest,
-                flags: w.flags.clone(),
-            });
+            day_results.insert(
+                *d,
+                DayResult { date: *d, in_progress: w.in_progress, seventh_day: w.seventh, money: m, rest_breaks_owed: w.rest, flags: w.flags.clone() },
+            );
         }
         if counts {
             *ytd_wages.entry(pay_date.year()).or_insert(0.0) += cum_gross;
@@ -540,8 +536,7 @@ pub fn compute(settings: &Settings, shifts: &[Shift], now: NaiveDateTime) -> Rep
     // (if its paycheck is dated this year) + logged days whose paycheck is dated
     // this year and that aren't already in the baseline. Days worked in late
     // December but paid in January belong to next year.
-    let (mut ytd_gross, mut ytd_net, mut ytd_tips, mut ytd_wh, mut sick) =
-        (0.0, 0.0, 0.0, Withholding::default(), 0.0);
+    let (mut ytd_gross, mut ytd_net, mut ytd_tips, mut ytd_wh, mut sick) = (0.0, 0.0, 0.0, Withholding::default(), 0.0);
     if let Some(b) = &baseline {
         if baseline_pay_year == Some(today.year()) {
             ytd_gross = b.ytd_gross;
@@ -709,15 +704,18 @@ mod tests {
         }
     }
     fn wh(gross: f64, ytd: f64) -> Withholding {
-        withhold(&tables_2026(), &WithholdingInputs {
-            gross,
-            periods_per_year: 26.0,
-            ytd_ss_wages: ytd,
-            ytd_medicare_wages: ytd,
-            ca_allowances: 0,
-            fed_extra_per_period: 0.0,
-            ca_extra_per_period: 0.0,
-        })
+        withhold(
+            &tables_2026(),
+            &WithholdingInputs {
+                gross,
+                periods_per_year: 26.0,
+                ytd_ss_wages: ytd,
+                ytd_medicare_wages: ytd,
+                ca_allowances: 0,
+                fed_extra_per_period: 0.0,
+                ca_extra_per_period: 0.0,
+            },
+        )
     }
 
     // Real paystubs: Polly's Inc, Huntington Beach, Single / CA S-0, biweekly.
@@ -762,8 +760,12 @@ mod tests {
         // Daily: 5x(8 reg + 1 OT). Weekly: regular 40 reached after 5 days, so Sunday's 6 h is all OT.
         let mut s = Vec::new();
         for (i, d) in ["01", "02", "03", "04", "05"].iter().enumerate() {
-            s.push(shift(&i.to_string(), &format!("2026-12-{d} 08:00"), &format!("2026-12-{d} 17:30"),
-                Some((&format!("2026-12-{d} 12:00"), &format!("2026-12-{d} 12:30")))));
+            s.push(shift(
+                &i.to_string(),
+                &format!("2026-12-{d} 08:00"),
+                &format!("2026-12-{d} 17:30"),
+                Some((&format!("2026-12-{d} 12:00"), &format!("2026-12-{d} 12:30"))),
+            ));
         }
         s.push(shift("6", "2026-12-06 08:00", "2026-12-06 14:00", None));
         let r = compute(&Settings::default(), &s, dt("2026-12-07 23:00"));
@@ -776,9 +778,8 @@ mod tests {
     #[test]
     fn seventh_consecutive_day() {
         let days = ["01", "02", "03", "04", "05", "06", "07"]; // Tue..Mon
-        let s: Vec<Shift> = days.iter().enumerate().map(|(i, d)| {
-            shift(&i.to_string(), &format!("2026-12-{d} 09:00"), &format!("2026-12-{d} 15:00"), None)
-        }).collect();
+        let s: Vec<Shift> =
+            days.iter().enumerate().map(|(i, d)| shift(&i.to_string(), &format!("2026-12-{d} 09:00"), &format!("2026-12-{d} 15:00"), None)).collect();
         let r = compute(&Settings::default(), &s, dt("2026-12-08 00:00"));
         let mon = r.days.iter().find(|d| d.date == NaiveDate::from_ymd_opt(2026, 12, 7).unwrap()).unwrap();
         assert!(mon.seventh_day);
@@ -841,11 +842,14 @@ mod tests {
         let mut s = Vec::new();
         let dates = ["10", "11", "12", "13", "14", "17", "18", "19", "20", "21"];
         for (i, d) in dates.iter().enumerate() {
-            s.push(shift(&i.to_string(), &format!("2026-11-{d} 08:00"), &format!("2026-11-{d} 18:00"),
-                Some((&format!("2026-11-{d} 12:00"), &format!("2026-11-{d} 12:45")))));
+            s.push(shift(
+                &i.to_string(),
+                &format!("2026-11-{d} 08:00"),
+                &format!("2026-11-{d} 18:00"),
+                Some((&format!("2026-11-{d} 12:00"), &format!("2026-11-{d} 12:45"))),
+            ));
         }
-        let mut st = Settings::default();
-        st.baseline = None;
+        let st = Settings { baseline: None, ..Settings::default() };
         let r = compute(&st, &s, dt("2026-11-24 00:00"));
         let p = r.periods.iter().find(|p| p.start == NaiveDate::from_ymd_opt(2026, 11, 10).unwrap()).unwrap();
         let direct = wh(p.money.gross, 0.0);

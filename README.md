@@ -130,10 +130,15 @@ EDD's 2027 DE 44 Method B values in `tables_2027()` and rebuild. See `docs/payro
 
 ## Setup (once)
 
-1. **On the PC:** run `revenue-estimator.exe`. When Windows Firewall asks, allow it on Private
-   networks. It opens the desktop view in your browser.
+1. **On the PC:** run `revenue-estimator.exe`. The exe isn't code-signed, so SmartScreen may say
+   "Windows protected your PC": click **More info › Run anyway** (only for the copy you built or
+   downloaded from this repo's Actions/Releases). When Windows Firewall asks, allow it on
+   **Private networks** only. It opens the desktop view in your browser.
+   *Optional:* to start it with Windows, press Win+R, type `shell:startup`, and put a shortcut to
+   the exe in that folder.
 2. Open **http://localhost:8080/setup** and follow the three steps:
-   1. Scan QR 1 with the iPhone camera. It opens a short page with steps for your browser
+   1. Scan QR 1 with the iPhone camera. Before you trust the certificate, check that the
+      fingerprint shown on the iPhone page matches the one on the PC's setup page. It opens a short page with steps for your browser
       (Safari or Chrome). Install the certificate profile, then turn it on under
       *Settings › General › About › Certificate Trust Settings*. In Chrome the file goes to the
       Files app first: open it there to get the profile. If no profile appears, do just this step
@@ -158,6 +163,29 @@ Social Security cap stay right.
 * iPhone: the app's local storage.
 * The phone can only sync with the pairing code. On the PC's plain-HTTP port, other devices can
   only reach the setup page and the certificate.
+* Backups: once a day, a dated copy of the store goes to `%APPDATA%\RevenueEstimator\backups\` (the
+  last 30 days are kept). To restore, close the app and copy a backup over `store.json`.
+
+## Security model
+
+* **Local certificate authority, limited by name constraints.** The CA the phone trusts can only
+  vouch for `localhost`, `*.local` and private-network addresses (10/8, 172.16/12, 192.168/16,
+  127/8, 100.64/10, 169.254/16). Even if its key leaked, it couldn't impersonate a real website.
+  Its key never leaves the PC. The setup pages show its SHA-256 fingerprint so you can check it.
+* **Pairing code.** Sync needs the code, compared in constant time. After 10 wrong tries from one
+  address, that address is locked out for 10 minutes.
+* **Browser protections.** Requests that change data must come from the app's own origin (blocks
+  cross-site request forgery), the Host header must be the PC's own name or address (blocks DNS
+  rebinding), and a strict Content-Security-Policy, `nosniff`, `frame-ancestors 'none'` and
+  no-referrer headers are sent on every response. The PDF viewer runs with script evaluation off.
+* **Data integrity.** Saves are atomic (write to a temp file, flush to disk, then rename), so a
+  crash or power loss can't leave a half-written store. Upload and sync sizes are capped.
+* **No cloud.** Nothing is sent anywhere except between your iPhone and your PC on your own
+  network. There are no accounts, analytics or third-party requests.
+
+Known limits: the exe isn't code-signed; sync is last-write-wins by timestamp, so keep the phone's
+and PC's clocks on automatic time; the 2027 California withholding schedule is an estimate until
+EDD publishes it (the app says so on screen).
 
 ## Build
 
@@ -168,7 +196,15 @@ Social Security cap stay right.
 ```bash
 ./build.sh windows # cross-compile from Linux (needs mingw-w64)
 ```
-GitHub Actions also builds `revenue-estimator.exe` on every push (Actions tab › artifacts).
+GitHub Actions runs on every push: format and lint checks (`cargo fmt`, `clippy -D warnings`),
+all unit tests, a dependency vulnerability scan (`cargo audit`), an end-to-end browser test
+(`tests/e2e/smoke.js`, Playwright, synthetic data only), and the Windows build (Actions tab ›
+artifacts). Pushing a tag like `v1.0.0` publishes a Release with the zip.
+
+```bash
+cargo test --workspace                              # unit tests (pay rules, tax, report, hub security)
+HUB_IP=<lan ip> node tests/e2e/smoke.js             # with the hub running
+```
 
 Third-party: pdf.js 3.11 (Apache-2.0, `web/vendor/pdfjs/LICENSE`).
 
