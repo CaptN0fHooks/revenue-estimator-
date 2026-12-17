@@ -144,3 +144,7 @@ button:active { filter: brightness(.92); }
 dialog { overscroll-behavior: contain; }
 body:has(dialog[open]) { overflow: hidden; }
 dialog:not(.viewer) { max-height: 92dvh; overflow-y: auto; }
+
+/* Phone-only build: no PC sync */
+.standalone .hub-only { display: none; }
+html:not(.standalone) .standalone-only { display: none; }

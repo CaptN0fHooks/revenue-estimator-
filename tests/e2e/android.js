@@ -88,7 +88,7 @@ async function noSideScroll(p) {
 
   // manifest: maskable icons and launcher shortcuts, every icon reachable
   const man = await p.evaluate(() => fetch('/manifest.webmanifest').then(r => r.json()));
-  check(man.icons.some(i => i.purpose === 'maskable') && man.shortcuts?.length === 3 && man.id === '/', 'manifest has maskable icons, an id and 3 shortcuts');
+  check(man.icons.some(i => i.purpose === 'maskable') && man.shortcuts?.length === 3 && new URL(man.id, `https://${HUB_IP}:8443/manifest.webmanifest`).pathname === '/', 'manifest has maskable icons, an id and 3 shortcuts');
   const icons = [...man.icons.map(i => i.src), ...man.shortcuts.flatMap(s => s.icons.map(i => i.src))];
   const codes = await p.evaluate(list => Promise.all(list.map(u => fetch(u).then(r => r.status))), icons);
   check(codes.every(c => c === 200), `all ${icons.length} icons load`);

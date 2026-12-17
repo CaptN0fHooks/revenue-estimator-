@@ -735,6 +735,63 @@ fn num(v: Option<f64>) -> String {
     v.map(|x| format!("{x:.2}")).unwrap_or_default()
 }
 
+/// Every logged day, oldest first, for a spreadsheet (UTF-8 with BOM for Excel).
+/// Used by the phone's "Export all days" and the PC's /export.csv.
+pub fn days_csv(r: &crate::Report) -> String {
+    let mut o = String::from("\u{feff}");
+    let head = [
+        "Date",
+        "Hours",
+        "Regular h",
+        "Overtime h",
+        "Double time h",
+        "Wages",
+        "Premiums",
+        "Tips",
+        "Gross",
+        "Federal",
+        "Social Security",
+        "Medicare",
+        "California",
+        "CA SDI",
+        "Total taxes",
+        "Net check",
+        "Take-home",
+        "Sick h accrued",
+        "Flags",
+    ];
+    csv_row(&mut o, &head.map(String::from));
+    let h = |x: f64| format!("{x:.2}");
+    for d in r.days.iter().rev() {
+        let (m, w) = (&d.money, &d.money.withholding);
+        csv_row(
+            &mut o,
+            &[
+                d.date.to_string(),
+                h(m.hours),
+                h(m.regular_hours),
+                h(m.overtime_hours),
+                h(m.double_time_hours),
+                h(m.wages),
+                h(m.premiums),
+                h(m.tips),
+                h(m.gross),
+                h(w.federal),
+                h(w.social_security),
+                h(w.medicare),
+                h(w.california),
+                h(w.ca_sdi),
+                h(m.taxes),
+                h(m.net_check),
+                h(m.take_home),
+                format!("{:.3}", m.sick_hours_accrued),
+                d.flags.join(" | "),
+            ],
+        );
+    }
+    o
+}
+
 /// The same report as CSV for a spreadsheet (UTF-8 with BOM for Excel).
 pub fn report_csv(stub: &Paystub, settings: &Settings, shifts: &[Shift], prepared: NaiveDateTime) -> String {
     let c = compare(stub, settings, shifts);
@@ -873,6 +930,25 @@ mod tests {
         assert!(csv.contains("2026-11-11,10:00 AM–8:30 PM"));
         assert!(csv.contains("ACTION,Tips,Credit-card tips not on this check: $40.00,40.00,"), "{csv}");
         assert_eq!(file_name(&stub(), "pdf"), "Paycheck-review_2026-11-10_to_2026-11-23.pdf");
+    }
+
+    #[test]
+    fn days_csv_lists_every_day() {
+        let s = crate::Settings::default();
+        let sh: Vec<crate::Shift> = serde_json::from_str(
+            r#"[{"id":"a","clock_in":"2026-12-01T09:00:00","clock_out":"2026-12-01T17:30:00","breaks":[{"start":"2026-12-01T13:00:00","end":"2026-12-01T13:30:00"}]},
+                {"id":"b","clock_in":"2026-12-02T08:00:00","clock_out":"2026-12-02T19:00:00","breaks":[]}]"#,
+        )
+        .unwrap();
+        let r = crate::compute(&s, &sh, chrono::NaiveDate::from_ymd_opt(2026, 12, 3).unwrap().and_hms_opt(12, 0, 0).unwrap());
+        let csv = days_csv(&r);
+        let lines: Vec<&str> = csv.trim_start_matches('\u{feff}').lines().collect();
+        assert_eq!(lines.len(), 3);
+        assert!(lines[0].starts_with("Date,Hours"));
+        // oldest first; 11 h with no meal break: 8 regular + 3 overtime, and a flag
+        assert!(lines[1].starts_with("2026-12-01,8.00,8.00,0.00,0.00,"), "{}", lines[1]);
+        assert!(lines[2].starts_with("2026-12-02,11.00,8.00,3.00,0.00,"), "{}", lines[2]);
+        assert!(lines[2].len() > lines[1].len(), "the long day carries a meal-break flag");
     }
 
     #[test]

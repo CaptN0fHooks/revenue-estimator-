@@ -108,7 +108,9 @@ pub struct Settings {
 }
 
 impl Default for Settings {
-    /// Defaults taken from your Polly's Inc paystubs.
+    /// Rate and pay schedule from your paystubs. Year-to-date figures are not built in (the
+    /// app is published as a public web page): they come from your latest paystub
+    /// (Paychecks › Use for year-to-date) or Settings.
     fn default() -> Self {
         Settings {
             base_rate: 22.0,
@@ -118,18 +120,7 @@ impl Default for Settings {
             ca_allowances: 0,
             fed_extra_per_period: 0.0,
             ca_extra_per_period: 0.0,
-            baseline: Some(Baseline {
-                as_of: NaiveDate::from_ymd_opt(2026, 11, 23).unwrap(),
-                ytd_gross: 10_874.64,
-                ytd_federal: 231.14,
-                ytd_social_security: 674.23,
-                ytd_medicare: 157.69,
-                ytd_california: 85.44,
-                ytd_ca_sdi: 141.37,
-                ytd_tips: 2_384.58,
-                ytd_net: 7_200.19,
-                sick_hours_available: 48.65,
-            }),
+            baseline: None,
         }
     }
 }
@@ -670,6 +661,14 @@ pub fn report_file_name_json(stub: &str, ext: &str) -> Result<String, String> {
     Ok(report::file_name(&p, ext))
 }
 
+/// Every logged day as CSV (the phone's "Export all days").
+pub fn days_csv_json(settings: &str, shifts: &str, now: &str) -> Result<String, String> {
+    let s: Settings = serde_json::from_str(settings).map_err(|e| format!("settings: {e}"))?;
+    let sh: Vec<Shift> = serde_json::from_str(shifts).map_err(|e| format!("shifts: {e}"))?;
+    let n: NaiveDateTime = now.parse().map_err(|e| format!("now: {e}"))?;
+    Ok(report::days_csv(&compute(&s, &sh, n)))
+}
+
 /// JSON entry point used by the WebAssembly build.
 pub fn compute_json(settings: &str, shifts: &str, now: &str) -> Result<String, String> {
     let s: Settings = serde_json::from_str(settings).map_err(|e| format!("settings: {e}"))?;
@@ -934,10 +933,23 @@ mod tests {
     fn audit_year_to_date_follows_pay_date() {
         // Period 12/22/2026 - 1/4/2027 is paid 1/8/2027: it's 2027 W-2 wages.
         let s = vec![shift("dec", "2026-12-28 09:00", "2026-12-28 13:00", None)];
-        let in_2026 = compute(&Settings::default(), &s, dt("2026-12-31 18:00"));
-        let base = Settings::default().baseline.unwrap();
+        // A synthetic year-to-date baseline as of the last 2026 period end
+        let base = Baseline {
+            as_of: NaiveDate::from_ymd_opt(2026, 12, 21).unwrap(),
+            ytd_gross: 40_000.0,
+            ytd_federal: 2_000.0,
+            ytd_social_security: 2_480.0,
+            ytd_medicare: 580.0,
+            ytd_california: 600.0,
+            ytd_ca_sdi: 520.0,
+            ytd_tips: 5_000.0,
+            ytd_net: 33_820.0,
+            sick_hours_available: 40.0,
+        };
+        let set = Settings { baseline: Some(base.clone()), ..Settings::default() };
+        let in_2026 = compute(&set, &s, dt("2026-12-31 18:00"));
         assert_eq!(in_2026.ytd_gross, base.ytd_gross, "Dec 28 work isn't in 2026 YTD");
-        let in_2027 = compute(&Settings::default(), &s, dt("2027-01-10 12:00"));
+        let in_2027 = compute(&set, &s, dt("2027-01-10 12:00"));
         assert_eq!(in_2027.ytd_gross, 88.0, "2027 YTD starts fresh and includes the Jan 8 check");
         // 2027 tables: SDI 1.4% on the Jan 8 check
         assert_eq!(in_2027.ytd_withholding.ca_sdi, round2(88.0 * 0.014));

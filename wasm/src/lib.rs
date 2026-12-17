@@ -69,3 +69,9 @@ fn serde_json_string<T: serde::Serialize>(v: &T) -> String {
     wage_core_json::to_string(v).unwrap_or_default()
 }
 use serde_json as wage_core_json;
+
+/// Every logged day as CSV for Excel or Google Sheets.
+#[wasm_bindgen]
+pub fn days_csv(settings: &str, shifts: &str, now: &str) -> Result<String, JsValue> {
+    wage_core::days_csv_json(settings, shifts, now).map_err(|e| JsValue::from_str(&e))
+}

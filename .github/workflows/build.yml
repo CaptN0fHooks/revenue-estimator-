@@ -65,6 +65,16 @@ jobs:
           cat hub.log
           HUB_IP=$(hostname -I | awk '{print $1}') STORE=$XDG_DATA_HOME/RevenueEstimator/store.json NODE_PATH=/tmp/pw/node_modules node tests/e2e/smoke.js
           HUB_IP=$(hostname -I | awk '{print $1}') STORE=$XDG_DATA_HOME/RevenueEstimator/store.json NODE_PATH=/tmp/pw/node_modules node tests/e2e/android.js
+      - name: Phone-only (GitHub Pages) build and test
+        run: |
+          ./build.sh pages $RUNNER_TEMP/site/earnings
+          (cd $RUNNER_TEMP/site && python3 -m http.server 8099 > /dev/null 2>&1 &)
+          sleep 1
+          SITE=http://localhost:8099/earnings/ NODE_PATH=/tmp/pw/node_modules node tests/e2e/standalone.js
+      - uses: actions/upload-artifact@v4
+        with:
+          name: earnings-site
+          path: ${{ runner.temp }}/site/earnings
 
   windows:
     name: Windows build

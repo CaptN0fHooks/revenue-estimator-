@@ -398,36 +398,8 @@ async fn export_csv(State(st): State<Shared>, Extension(peer): Extension<Peer>, 
     }
     let s = st.store.lock().await;
     let r = wage_core::compute(&s.settings, &s.shifts, chrono::Local::now().naive_local());
-    let mut out = String::from(
-        "date,hours,regular_h,overtime_h,double_time_h,wages,premiums,tips,gross,federal,social_security,medicare,california,ca_sdi,total_taxes,net_check,take_home,sick_h_accrued,flags\n",
-    );
-    for d in r.days.iter().rev() {
-        let m = &d.money;
-        let w = &m.withholding;
-        out += &format!(
-            "{},{},{},{},{},{:.2},{:.2},{:.2},{:.2},{:.2},{:.2},{:.2},{:.2},{:.2},{:.2},{:.2},{:.2},{},\"{}\"\n",
-            d.date,
-            m.hours,
-            m.regular_hours,
-            m.overtime_hours,
-            m.double_time_hours,
-            m.wages,
-            m.premiums,
-            m.tips,
-            m.gross,
-            w.federal,
-            w.social_security,
-            w.medicare,
-            w.california,
-            w.ca_sdi,
-            m.taxes,
-            m.net_check,
-            m.take_home,
-            m.sick_hours_accrued,
-            d.flags.join(" | ").replace('"', "'")
-        );
-    }
-    ([(header::CONTENT_TYPE, "text/csv"), (header::CONTENT_DISPOSITION, "attachment; filename=\"revenue-estimator.csv\"")], out).into_response()
+    let out = wage_core::report::days_csv(&r);
+    ([(header::CONTENT_TYPE, "text/csv; charset=utf-8"), (header::CONTENT_DISPOSITION, "attachment; filename=\"revenue-estimator.csv\"")], out).into_response()
 }
 
 // ------------------------------------------------------------------ slip photos

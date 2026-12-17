@@ -18,6 +18,19 @@ Everything stays on your own devices. There is no cloud and no account.
           both run the same Rust pay/tax engine: core/
 ```
 
+## Two ways to run it
+
+* **Phone only (no PC):** the app is published at **https://captn0fhooks.github.io/earnings/**
+  (repository `CaptN0fHooks/earnings`). Open it in Chrome on the phone and tap **Install app**.
+  Everything stays on the phone; back up from Settings › *Back up to Drive or email*. To publish
+  a new version: `./build.sh pages /path/to/earnings/site`, then commit and push that repository.
+* **Phone + Windows PC:** the PC app below adds sync over home Wi-Fi, a PC copy of every slip
+  photo and paystub, and daily backups. Setup is further down.
+
+The phone-only build is the same app with `<meta name="revest-mode" content="standalone">`. The
+pay engine has no personal figures built in: year-to-date numbers come from your latest paystub
+(Paychecks › *Use for year-to-date*).
+
 ## Why it's built this way
 
 The PC app serves the phone app over your home Wi-Fi as an installable web app (PWA). That needs no
@@ -217,7 +230,8 @@ EDD publishes it (the app says so on screen).
 GitHub Actions runs on every push: format and lint checks (`cargo fmt`, `clippy -D warnings`),
 all unit tests, a dependency vulnerability scan (`cargo audit`), an end-to-end browser test
 (`tests/e2e/smoke.js` for iPhone and the PC, `tests/e2e/android.js` for a Galaxy-sized
-Android screen in Chrome and Samsung Internet; Playwright, synthetic data only), and the Windows build (Actions tab ›
+Android screen in Chrome and Samsung Internet, `tests/e2e/standalone.js` for the phone-only
+build with backup and restore; Playwright, synthetic data only), and the Windows build (Actions tab ›
 artifacts). Pushing a tag like `v1.0.0` publishes a Release with the zip.
 
 ```bash

@@ -1,10 +1,14 @@
 // Revenue Estimator: phone + desktop UI.
 // All pay and tax math runs in Rust (compiled to WebAssembly). This file only
-// stores shifts, draws the screen, and syncs with the PC.
-import init, { compute, default_settings, merge, parse_paystub, review_paystub, merge_paystubs, compare_paystub, report_pdf, report_csv, report_file_name } from '/pkg/wage_wasm.js';
+// stores shifts, draws the screen, and syncs with the PC (or, in phone-only mode,
+// keeps everything on the phone with file backups).
+import init, { compute, default_settings, merge, parse_paystub, review_paystub, merge_paystubs, compare_paystub, report_pdf, report_csv, report_file_name, days_csv } from './pkg/wage_wasm.js';
 
 const $ = s => document.querySelector(s);
-const IS_DESKTOP = ['localhost', '127.0.0.1'].includes(location.hostname);
+// Phone-only build (served from the web, e.g. GitHub Pages): no PC, data stays on the phone.
+const STANDALONE = document.querySelector('meta[name="revest-mode"]')?.content === 'standalone';
+const IS_DESKTOP = !STANDALONE && ['localhost', '127.0.0.1'].includes(location.hostname);
+if (STANDALONE) document.documentElement.classList.add('standalone');
 if (IS_DESKTOP) document.body.classList.add('desktop');
 
 // ------------------------------------------------------------ storage
@@ -151,6 +155,7 @@ const urlCache = new Map();
 async function photoBlob(id) {
   let rec = await photoGet(id).catch(() => null);
   if (!rec) { // taken on the other device: fetch from the PC and keep a copy
+    if (STANDALONE) return null;
     try {
       const r = await fetch('/api/photos/' + id, { headers: { 'x-pair-code': LS.get('code', '') } });
       if (!r.ok) return null;
@@ -241,8 +246,8 @@ function renderSlips() {
 let pdfjsP = null;
 function loadPdfJs() {
   return pdfjsP ||= new Promise((ok, bad) => {
-    const sc = document.createElement('script'); sc.src = '/vendor/pdfjs/pdf.min.js';
-    sc.onload = () => { window.pdfjsLib.GlobalWorkerOptions.workerSrc = '/vendor/pdfjs/pdf.worker.min.js'; ok(window.pdfjsLib); };
+    const sc = document.createElement('script'); sc.src = 'vendor/pdfjs/pdf.min.js';
+    sc.onload = () => { window.pdfjsLib.GlobalWorkerOptions.workerSrc = new URL('vendor/pdfjs/pdf.worker.min.js', document.baseURI).href; ok(window.pdfjsLib); };
     sc.onerror = () => { pdfjsP = null; bad(new Error('Could not load the PDF reader')); };
     document.head.appendChild(sc);
   });
@@ -351,7 +356,7 @@ function openStub(id) {
     let r = await photoGet(rec.file_id).catch(() => null);
     let blob = r && r.blob;
     if (!blob) {
-      try { const resp = await fetch('/api/photos/' + rec.file_id, { headers: { 'x-pair-code': LS.get('code', '') } }); if (resp.ok) { blob = await resp.blob(); await photoPut({ id: rec.file_id, blob, uploaded: true, kind: 'paystub' }); } } catch {}
+      if (!STANDALONE) try { const resp = await fetch('/api/photos/' + rec.file_id, { headers: { 'x-pair-code': LS.get('code', '') } }); if (resp.ok) { blob = await resp.blob(); await photoPut({ id: rec.file_id, blob, uploaded: true, kind: 'paystub' }); } } catch {}
     }
     if (!blob) { alert("The file isn't on this device yet. Sync with your PC first."); return; }
     const url = URL.createObjectURL(blob.type ? blob : new Blob([blob], { type: rec.mime }));
@@ -640,7 +645,7 @@ function renderToday() {
       <tr class="total"><td>Net pay (checks)</td><td>${money(r.ytd_net_check)}</td></tr>
       <tr><td>Paid sick leave available</td><td>${r.sick_hours_available.toFixed(2)} h</td></tr>
     </table>`;
-  $('#notices').innerHTML = r.notices.map(n => `<div class="notice">${esc(n)}</div>`).join('');
+  $('#notices').innerHTML = r.notices.map(n => `<div class="notice">${esc(n)}</div>`).join('') + backupReminder();
 }
 
 function renderShifts() {
@@ -799,6 +804,12 @@ function renderSync() {
   $('#syncDetail').textContent = syncState.detail;
 }
 async function sync() {
+  if (STANDALONE) {
+    const last = LS.get('last_backup', 0);
+    syncState = { cls: last && Date.now() - last < 8 * DAY_MS ? 'ok' : 'warn', text: 'On this phone',
+      detail: last ? 'Last backup: ' + new Date(last).toLocaleString() : 'Not backed up yet.' };
+    return renderSync();
+  }
   const code = LS.get('code', '');
   if (!IS_DESKTOP && !code) {
     syncState = { cls: 'warn', text: 'Not paired', detail: 'Enter the pairing code from your PC (open http://localhost:8080/setup on the PC).' };
@@ -833,6 +844,121 @@ async function sync() {
     syncState = { cls: 'warn', text: 'Offline', detail: `Can't reach your PC right now. That's normal away from home; everything is saved on this phone and syncs when you open the app on home Wi-Fi with the PC app running.${last ? ' Last sync: ' + new Date(last).toLocaleString() : ''}` };
     renderSync();
   } finally { clearTimeout(to); }
+}
+
+// ------------------------------------------------------------ backup, restore, export
+// In phone-only mode there is no PC copy, so the app makes backup files you keep
+// in Google Drive, email or Downloads. One file holds shifts, paystubs, settings and photos.
+const DAY_MS = 86400000;
+const BACKUP_KIND = 'revenue-estimator-backup';
+
+function backupReminder() {
+  if (!STANDALONE || !shifts.some(x => !x.deleted)) return '';
+  const last = LS.get('last_backup', 0);
+  if (last && Date.now() - last < 7 * DAY_MS) return '';
+  const when = last ? `Your last backup was ${Math.floor((Date.now() - last) / DAY_MS)} days ago.` : "You haven't backed up yet.";
+  return `<div class="flag">${when} Your shifts live only on this phone, so keep a copy in Google Drive or email. <button class="small" data-goto-backup>Back up now</button></div>`;
+}
+
+function toBase64(blob) {
+  return new Promise((ok, bad) => { const r = new FileReader(); r.onload = () => ok(String(r.result).split(',')[1] || ''); r.onerror = bad; r.readAsDataURL(blob); });
+}
+function fromBase64(b64, type) {
+  const bin = atob(b64), u = new Uint8Array(bin.length);
+  for (let i = 0; i < bin.length; i++) u[i] = bin.charCodeAt(i);
+  return new Blob([u], { type });
+}
+
+async function buildBackup() {
+  const ids = new Map();
+  for (const s of shifts) if (!s.deleted) for (const p of s.photos || []) ids.set(p.id, 'image/jpeg');
+  for (const ps of paystubs) if (!ps.deleted && ps.file_id) ids.set(ps.file_id, ps.mime || 'application/octet-stream');
+  const files = [];
+  let missing = 0;
+  for (const [id, mime] of ids) {
+    const rec = await photoGet(id).catch(() => null);
+    if (!rec?.blob) { missing++; continue; }
+    files.push({ id, kind: rec.kind || 'photo', mime: rec.blob.type || mime, data: await toBase64(rec.blob) });
+  }
+  const body = JSON.stringify({ kind: BACKUP_KIND, version: 1, exported_at: new Date().toISOString(),
+    settings, settings_updated_at: settingsUpdatedAt, shifts, paystubs, files });
+  const name = `earnings-backup-${localISO().slice(0, 10)}`;
+  let f = new File([body], name + '.json', { type: 'application/json' });
+  // Android's share sheet doesn't take .json files; the same content as .txt shares fine.
+  if (navigator.canShare && !navigator.canShare({ files: [f] })) {
+    const t = new File([body], name + '.txt', { type: 'text/plain' });
+    if (navigator.canShare({ files: [t] })) f.shareAs = t;
+  }
+  f.missing = missing;
+  return f;
+}
+
+function download(file) {
+  const u = URL.createObjectURL(file), a = document.createElement('a');
+  a.href = u; a.download = file.name; document.body.append(a); a.click(); a.remove();
+  setTimeout(() => URL.revokeObjectURL(u), 60000);
+}
+
+// Share sheet (Drive, Gmail…) when the phone has one, otherwise a download. Resolves true when saved.
+async function shareOrDownload(file, preferShare) {
+  const share = file.shareAs || file;
+  if (preferShare && navigator.canShare?.({ files: [share] })) {
+    try { await navigator.share({ files: [share], title: share.name }); return true; }
+    catch (e) { if (e.name === 'AbortError') return false; }
+  }
+  download(file); return true;
+}
+
+async function backup(preferShare) {
+  const st = $('#backupStatus'); st.textContent = 'Preparing…';
+  try {
+    const f = await buildBackup();
+    if (await shareOrDownload(f, preferShare)) {
+      LS.set('last_backup', Date.now());
+      const mb = f.size / 1048576;
+      st.textContent = `Saved ${f.name} (${mb >= 1 ? mb.toFixed(1) + ' MB' : Math.max(1, Math.round(f.size / 1024)) + ' KB'}).` +
+        (f.missing ? ` ${f.missing} photo(s) weren't on this phone and aren't included.` : '');
+      sync(); render();
+    } else st.textContent = '';
+  } catch (e) { console.error(e); st.textContent = 'Backup failed: ' + (e.message || e); }
+  renderBackup();
+}
+
+async function restore() {
+  const inp = $('#restoreInput'); inp.value = '';
+  const file = await new Promise(ok => { inp.onchange = () => ok(inp.files[0] || null); inp.click(); });
+  if (!file) return;
+  const st = $('#backupStatus');
+  try {
+    const b = JSON.parse(await file.text());
+    if (b?.kind !== BACKUP_KIND || !Array.isArray(b.shifts)) throw new Error("That file isn't an Earnings backup.");
+    const before = shifts.filter(x => !x.deleted).length;
+    if (!confirm(`Restore ${b.shifts.filter(x => !x.deleted).length} shifts and ${(b.paystubs || []).filter(x => !x.deleted).length} paystubs from ${new Date(b.exported_at).toLocaleString()}?\n\nThey're merged with what's on this phone: for anything in both, the most recently edited version is kept. Nothing newer is lost.`)) return;
+    shifts = JSON.parse(merge(JSON.stringify(b.shifts), JSON.stringify(shifts)));
+    paystubs = JSON.parse(merge_paystubs(JSON.stringify(b.paystubs || []), JSON.stringify(paystubs)));
+    if (b.settings && (b.settings_updated_at || 0) > settingsUpdatedAt) {
+      settings = b.settings; settingsUpdatedAt = b.settings_updated_at; saveSettings(false); fillSettings();
+    }
+    let added = 0;
+    for (const f of b.files || []) {
+      if (await photoGet(f.id).catch(() => null)) continue;
+      await photoPut({ id: f.id, blob: fromBase64(f.data, f.mime), uploaded: false, kind: f.kind === 'paystub' ? 'paystub' : undefined }); added++;
+    }
+    saveShifts(); savePaystubs(); render(); renderStubs(); scheduleSync();
+    const now = shifts.filter(x => !x.deleted).length;
+    st.textContent = `Restored. ${now - before} new shift(s), ${added} photo/file(s) added. You now have ${now} shifts.`;
+  } catch (e) { console.warn(e); st.textContent = 'Restore failed: ' + (e.message || e); }
+}
+
+async function exportDays() {
+  const csv = days_csv(JSON.stringify(settings), JSON.stringify(shifts), localISO());
+  const f = new File([csv], `earnings-all-days-${localISO().slice(0, 10)}.csv`, { type: 'text/csv' });
+  await shareOrDownload(f, true);
+}
+
+function renderBackup() {
+  const last = LS.get('last_backup', 0);
+  $('#lastBackup').textContent = last ? `Last backup: ${new Date(last).toLocaleString()}` : 'No backup yet.';
 }
 
 // ------------------------------------------------------------ tabs
@@ -913,13 +1039,22 @@ async function boot() {
   $('#openPhotos').onclick = e => { e.preventDefault(); fetch('/api/open-photos', { method: 'POST' }); };
   $('#settingsForm').onsubmit = readSettings;
   $('#saveCode').onclick = () => { LS.set('code', $('#code').value.trim().toUpperCase()); sync(); };
-  $('#syncBtn').onclick = sync;
+  $('#syncBtn').onclick = () => {
+    if (!STANDALONE) return sync();
+    $('nav button[data-tab="settings"]').click(); $('#backupCard').scrollIntoView({ block: 'start' });
+  };
   $('#uploadStub').onclick = uploadPaystub;
   $('#uploadStub2').onclick = uploadPaystub;
   $('#cmpList').onclick = e => { const id = e.target.closest('[data-cmp]')?.dataset.cmp; if (id) openCompare(id); };
   $('#stubList').onclick = e => { const id = e.target.closest('[data-stub]')?.dataset.stub; if (id) openStub(id); };
   $('#openStubs').onclick = e => { e.preventDefault(); fetch('/api/open-photos?which=paystubs', { method: 'POST' }); };
 
+  $('#backupShare').onclick = () => backup(true);
+  $('#backupSave').onclick = () => backup(false);
+  $('#restoreBtn').onclick = restore;
+  $('#exportDays').onclick = exportDays;
+  $('#notices').addEventListener('click', e => { if (e.target.closest('[data-goto-backup]')) $('#syncBtn').onclick(); });
+  renderBackup();
   installHint();
   render();
   sync();
@@ -929,7 +1064,7 @@ async function boot() {
   setInterval(() => { if (document.visibilityState === 'visible') sync(); }, IS_DESKTOP ? 15000 : 60000);
   document.addEventListener('visibilitychange', () => { if (document.visibilityState === 'visible') { render(); sync(); } });
 
-  if ('serviceWorker' in navigator && !IS_DESKTOP) navigator.serviceWorker.register('/sw.js').catch(console.warn);
+  if ('serviceWorker' in navigator && !IS_DESKTOP) navigator.serviceWorker.register('sw.js').catch(console.warn);
   if (navigator.storage?.persist) navigator.storage.persist().catch(() => {});
 }
 boot();
