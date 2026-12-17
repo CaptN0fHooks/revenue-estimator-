@@ -1,6 +1,6 @@
 <!DOCTYPE html>
 <html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
-<title>Pair your iPhone · Revenue Estimator</title>
+<title>Pair your phone · Revenue Estimator</title>
 <style>
 body{font:16px/1.5 system-ui,-apple-system,"Segoe UI",sans-serif;max-width:900px;margin:0 auto;padding:24px;color:#1b1f24;background:#f6f7f9}
 h1{font-size:24px;margin:0 0 4px} .sub{color:#57606a;margin:0 0 24px}
@@ -10,26 +10,26 @@ code{background:#eef1f4;padding:2px 6px;border-radius:6px;font-size:14px;word-br
 .code{font:700 34px/1 ui-monospace,Consolas,monospace;letter-spacing:4px;background:#eaf7f1;color:#0a5c40;padding:12px 16px;border-radius:10px;display:inline-block}
 ol{margin:6px 0 0;padding-left:20px} ul.b{margin:4px 0;padding-left:18px;color:#3d4750;font-size:15px} a{color:#0a64c2} button{font:inherit;padding:6px 12px;border-radius:8px;border:1px solid #d0d7de;background:#fff;cursor:pointer}
 </style></head><body>
-<h1>Pair your iPhone</h1>
+<h1>Pair your phone</h1>
 <p class="sub">You only do this once. Your phone and this PC must be on the same Wi-Fi. <a href="/">Back to the desktop app</a></p>
 
 <div class="step">{{CERT_QR}}<div><div class="n">Step 1: Trust this PC (one time)</div>
-<ol><li>Scan this QR code with the iPhone <b>Camera</b> and tap the link. It opens a short setup page in your default browser (<code>{{CERT_URL}}</code>) with the steps for <b>Safari</b> or <b>Chrome</b>.</li>
-<li>Tap <b>Download the certificate</b>.
-  <ul class="b"><li><b>Safari:</b> tap <b>Allow</b>.</li>
-  <li><b>Chrome:</b> tap <b>Download</b>, then save it to <b>Files › Downloads</b>. Open the <b>Files</b> app and tap <b>RevenueEstimatorHome.crt</b>. If no profile appears, do just this step in Safari.</li></ul></li>
-<li>Open <b>Settings</b>, tap <b>Profile Downloaded</b> near the top, then <b>Install</b>.</li>
-<li>Go to <b>Settings › General › About › Certificate Trust Settings</b> and turn on <b>Revenue Estimator Home CA</b>.</li></ol>
-<p class="muted">Certificate SHA-256 fingerprint (compare on the phone under <b>More Details</b> before installing):<br><code style="word-break:break-all">{{FINGERPRINT}}</code></p>
+<ol><li>Scan this QR code with the phone's <b>Camera</b> (on a Galaxy, the Camera app or <i>Quick settings › Scan QR code</i>) and tap the link. It opens a short setup page (<code>{{CERT_URL}}</code>) with the steps for your phone and browser.</li>
+<li>Tap <b>Download the certificate</b>, then install it:
+  <ul class="b"><li><b>Android (Galaxy):</b> Settings › Security and privacy › More security settings › Install from device storage › <b>CA certificate</b> › Install anyway, then pick <b>RevenueEstimatorHome.crt</b> from Downloads. (Or search Settings for <i>CA certificate</i>.) Android needs a screen lock for this.</li>
+  <li><b>iPhone:</b> Settings › <b>Profile Downloaded</b> › Install, then Settings › General › About › Certificate Trust Settings › turn on <b>Revenue Estimator Home CA</b>. In Chrome, save the file to Files first and open it there.</li></ul></li>
+<li>Back on the phone's setup page, tap <b>Check the connection</b>. A green tick means the phone trusts this PC.</li></ol>
+<p class="muted">Certificate SHA-256 fingerprint (Android: <i>View security certificates › User</i>; iPhone: <i>More Details</i> on the Install screen):<br><code style="word-break:break-all">{{FINGERPRINT}}</code></p>
 <p style="color:#57606a;font-size:14px">This certificate was created on this PC and works only for this app. It lets your phone talk to the PC over an encrypted connection.</p></div></div>
 
-<div class="step">{{APP_QR}}<div><div class="n">Step 2: Open the app and add it to your Home Screen</div>
-<ol><li>Scan this QR code. It opens <code>{{APP_URL}}</code> in your browser.<br>
-<span style="color:#57606a;font-size:14px">If it won't load, try <code>{{IP_URL}}</code> instead. Your PC's addresses: {{IPS}}.</span></li>
-<li>Add it to your Home Screen:
-  <ul class="b"><li><b>Safari:</b> tap <b>Share</b> (the square with an arrow), then <b>Add to Home Screen</b>.</li>
-  <li><b>Chrome:</b> tap <b>Share</b> (the square with an arrow, at the right of the address bar), then <b>Add to Home Screen</b>. This needs iOS 16.4 or newer.</li></ul></li>
-<li>Open the <b>Earnings</b> icon from your Home Screen. That's the app you'll use from now on. It opens full screen, outside the browser, and works offline.</li></ol></div></div>
+<div class="step">{{APP_QR}}<div><div class="n">Step 2: Open the app and install it</div>
+<ol><li>On the phone's setup page, tap <b>Open the app</b> (or scan this QR code: <code>{{APP_URL}}</code>).<br>
+<span style="color:#57606a;font-size:14px">If the name doesn't load, use <code>{{IP_URL}}</code>. Your PC's addresses: {{IPS}}. Many Android phones can't look up <code>.local</code> names; the setup page picks whichever works.</span></li>
+<li>Install it:
+  <ul class="b"><li><b>Android, Chrome:</b> tap <b>Install app</b> on the app's Today screen, or <b>⋮ › Add to home screen › Install</b>.</li>
+  <li><b>Android, Samsung Internet:</b> tap the install icon in the address bar, or <b>☰ › Add page to › Home screen</b>.</li>
+  <li><b>iPhone:</b> <b>Share › Add to Home Screen</b> (Chrome: Share is at the right of the address bar; iOS 16.4+).</li></ul></li>
+<li>Open the <b>Earnings</b> icon from now on. It opens full screen, outside the browser, and works offline. On Android, long-press the icon for shortcuts to Today, Shifts and Paychecks.</li></ol></div></div>
 
 <div class="step"><div><div class="n">Step 3: Enter your pairing code in the app (Settings tab)</div>
 <p><span class="code">{{CODE}}</span></p>

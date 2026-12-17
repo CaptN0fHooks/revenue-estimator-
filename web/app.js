@@ -835,20 +835,42 @@ async function sync() {
   } finally { clearTimeout(to); }
 }
 
+// ------------------------------------------------------------ tabs
+const TABS = ['today', 'shifts', 'pay', 'settings'];
+function currentTab() { return document.querySelector('nav button.active')?.dataset.tab || 'today'; }
+function showTab(t) {
+  if (!TABS.includes(t)) t = 'today';
+  document.querySelectorAll('nav button, .tab').forEach(x => x.classList.remove('active'));
+  document.querySelector(`nav button[data-tab="${t}"]`).classList.add('active');
+  $('#tab-' + t).classList.add('active'); window.scrollTo(0, 0);
+}
+
 // ------------------------------------------------------------ install hint
-// Shown only on iPhone when the app is open in a browser tab, not from the Home Screen.
+// Shown when the app is open in a browser tab instead of installed from the Home Screen.
+let installEvent = null;
+window.addEventListener('beforeinstallprompt', e => { e.preventDefault(); installEvent = e; installHint(); });
+window.addEventListener('appinstalled', () => { installEvent = null; $('#installHint').innerHTML = ''; });
 function installHint() {
   const ua = navigator.userAgent;
-  const ios = /iPhone|iPad|iPod/.test(ua);
+  const ios = /iPhone|iPad|iPod/.test(ua), android = /Android/.test(ua);
   const standalone = navigator.standalone || matchMedia('(display-mode: standalone)').matches;
-  if (!ios || standalone || IS_DESKTOP || LS.get('hide_install_hint', false)) return;
-  const chrome = /CriOS/.test(ua);
-  const how = chrome
-    ? 'In Chrome, tap <b>Share</b> (square with arrow, right side of the address bar) › <b>Add to Home Screen</b>.'
-    : 'Tap <b>Share</b> (square with arrow) › <b>Add to Home Screen</b>.';
-  $('#installHint').innerHTML = `<div class="notice">Add this to your Home Screen. It opens full screen, works offline at work, and iOS is less likely to clear its saved data. ${how}
-    <div class="btnrow"><button class="small" id="hideHint">Got it</button></div></div>`;
+  if (!(ios || android) || standalone || IS_DESKTOP || LS.get('hide_install_hint', false)) return;
+  let how;
+  if (installEvent) how = '<button class="small primary" id="doInstall">Install app</button>';
+  else if (/SamsungBrowser/.test(ua)) how = 'Tap the install icon in the address bar, or <b>☰</b> › <b>Add page to</b> › <b>Home screen</b>.';
+  else if (android) how = 'Tap <b>⋮</b> › <b>Add to home screen</b> › <b>Install</b>.';
+  else if (/CriOS/.test(ua)) how = 'In Chrome, tap <b>Share</b> (square with arrow, right side of the address bar) › <b>Add to Home Screen</b>.';
+  else how = 'Tap <b>Share</b> (square with arrow) › <b>Add to Home Screen</b>.';
+  const why = android ? 'It opens full screen with its own icon, works offline at work, and Android keeps its data safe from browser clean-ups.'
+    : 'It opens full screen, works offline at work, and iOS is less likely to clear its saved data.';
+  $('#installHint').innerHTML = `<div class="notice">Install this app. ${why} ${installEvent ? '' : how}
+    <div class="btnrow">${installEvent ? how : ''}<button class="small" id="hideHint">${installEvent ? 'Not now' : 'Got it'}</button></div></div>`;
   $('#hideHint').onclick = () => { LS.set('hide_install_hint', true); $('#installHint').innerHTML = ''; };
+  const b = $('#doInstall');
+  if (b) b.onclick = async () => {
+    const e = installEvent; installEvent = null; if (!e) return;
+    e.prompt(); await e.userChoice.catch(() => null); $('#installHint').innerHTML = ''; installHint();
+  };
 }
 
 // ------------------------------------------------------------ boot
@@ -858,13 +880,26 @@ async function boot() {
   if (!LS.get('settings', null)) saveSettings(false);
   fillSettings();
 
+  // Tabs keep browser history, so Android's back gesture returns to Today instead of closing the app.
   document.querySelectorAll('nav button').forEach(b => b.onclick = () => {
-    document.querySelectorAll('nav button, .tab').forEach(x => x.classList.remove('active'));
-    b.classList.add('active'); $('#tab-' + b.dataset.tab).classList.add('active'); window.scrollTo(0, 0);
+    const t = b.dataset.tab;
+    if (t === currentTab()) { window.scrollTo(0, 0); return; }
+    if (t === 'today') history.back(); else if (currentTab() === 'today') history.pushState({ tab: t }, '', '?tab=' + t);
+    else history.replaceState({ tab: t }, '', '?tab=' + t);
+    showTab(t);
   });
+  window.addEventListener('popstate', e => showTab(e.state?.tab || 'today'));
+  // Launcher shortcuts (long-press the icon on Android) open /?tab=shifts and so on.
+  const startTab = new URLSearchParams(location.search).get('tab');
+  history.replaceState({ tab: 'today' }, '', location.pathname);
+  if (TABS.includes(startTab) && startTab !== 'today') { history.pushState({ tab: startTab }, '', '?tab=' + startTab); showTab(startTab); }
   $('#actions').onclick = e => {
     const a = e.target.closest('button')?.dataset.act;
-    ({ in: clockIn, out: clockOut, brk: startBreak, endbrk: endBreak })[a]?.();
+    const fn = ({ in: clockIn, out: clockOut, brk: startBreak, endbrk: endBreak })[a];
+    if (!fn) return;
+    // A short buzz confirms the tap on Android (iPhone browsers ignore it)
+    try { navigator.vibrate?.(a === 'in' || a === 'out' ? [30, 60, 30] : 25); } catch { /* not supported */ }
+    fn();
   };
   $('#shiftList').onclick = e => { const id = e.target.closest('[data-edit]')?.dataset.edit; if (id) editShift(id); };
   $('#addShift').onclick = () => editShift(null);

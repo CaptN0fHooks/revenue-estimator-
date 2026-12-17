@@ -2,9 +2,9 @@
 //!
 //! * Keeps the master copy of your shifts in %APPDATA%\RevenueEstimator\store.json
 //! * Serves the app to this PC at http://localhost:8080 (the "desktop app")
-//! * Serves the same app to your iPhone over HTTPS on your home Wi-Fi at
+//! * Serves the same app to your phone (Android or iPhone) over HTTPS on your home Wi-Fi at
 //!   https://revenue-estimator.local:8443 (plus the PC's IP address as a fallback).
-//!   The iPhone keeps working offline and syncs whenever it can reach this PC.
+//!   The phone keeps working offline and syncs whenever it can reach this PC.
 //! * Nothing goes to the internet. Only your paired phone (pairing code) can sync.
 
 use axum::{
@@ -145,7 +145,7 @@ fn backup_daily(path: &FsPath) {
 // ------------------------------------------------------------------ certificates
 
 /// A private certificate authority that lives only on this PC. You install its
-/// certificate on your iPhone once; the PC then issues itself an HTTPS cert.
+/// certificate on your phone once; the PC then issues itself an HTTPS cert.
 fn load_or_create_ca(dir: &FsPath) -> (rcgen::Certificate, rcgen::KeyPair) {
     use rcgen::{BasicConstraints, CertificateParams, DistinguishedName, DnType, IsCa, KeyPair, KeyUsagePurpose};
     let key_path = dir.join("ca.key.pem");
@@ -606,10 +606,7 @@ async fn setup_page(State(st): State<Shared>, Extension(peer): Extension<Peer>, 
         return Redirect::to("/phone-setup").into_response();
     }
     let s = st.store.lock().await;
-    let ip = st.lan_ips.iter().find(|i| permitted_ip(i)).or(st.lan_ips.first()).map(|i| i.to_string()).unwrap_or_else(|| "YOUR-PC-IP".into());
-    let cert_url = format!("http://{ip}:{HTTP_PORT}/phone-setup");
-    let app_url = format!("https://{MDNS_HOST}:{HTTPS_PORT}/");
-    let ip_url = format!("https://{ip}:{HTTPS_PORT}/");
+    let (cert_url, app_url, ip_url) = phone_urls(&st);
     let all_ips = st.lan_ips.iter().map(|i| i.to_string()).collect::<Vec<_>>().join(", ");
     let html = include_str!("setup.html")
         .replace("{{CERT_QR}}", &qr_svg(&cert_url))
@@ -638,8 +635,40 @@ async fn new_pairing_code(State(st): State<Shared>, Extension(peer): Extension<P
     Redirect::to("/setup").into_response()
 }
 
-async fn phone_setup(State(st): State<Shared>) -> Html<String> {
-    Html(include_str!("phone_setup.html").replace("{{FINGERPRINT}}", &st.ca_fingerprint))
+/// (phone setup page, app by name, app by IP address) as the phone reaches them.
+fn phone_urls(st: &AppState) -> (String, String, String) {
+    let ip = st.lan_ips.iter().find(|i| permitted_ip(i)).or(st.lan_ips.first()).map(|i| i.to_string()).unwrap_or_else(|| "YOUR-PC-IP".into());
+    (format!("http://{ip}:{HTTP_PORT}/phone-setup"), format!("https://{MDNS_HOST}:{HTTPS_PORT}/"), format!("https://{ip}:{HTTPS_PORT}/"))
+}
+
+fn fill_phone(st: &AppState, text: &str) -> String {
+    let (_, app_url, ip_url) = phone_urls(st);
+    text.replace("{{FINGERPRINT}}", &st.ca_fingerprint).replace("{{APP_URL}}", &app_url).replace("{{IP_URL}}", &ip_url)
+}
+
+async fn phone_setup(State(st): State<Shared>) -> Response {
+    let (_, app_url, ip_url) = phone_urls(&st);
+    // The page checks that the phone trusts the certificate by reaching the app over HTTPS.
+    let csp = format!(
+        "default-src 'self'; script-src 'self'; style-src 'unsafe-inline'; connect-src 'self' {} {}; object-src 'none'; base-uri 'none'; frame-ancestors 'none'; form-action 'none'",
+        app_url.trim_end_matches('/'),
+        ip_url.trim_end_matches('/')
+    );
+    let csp = header::HeaderValue::from_str(&csp).unwrap_or(header::HeaderValue::from_static("default-src 'self'"));
+    ([(header::CONTENT_SECURITY_POLICY, csp)], Html(fill_phone(&st, include_str!("phone_setup.html")))).into_response()
+}
+
+async fn phone_setup_js(State(st): State<Shared>) -> Response {
+    ([(header::CONTENT_TYPE, "text/javascript"), (header::CACHE_CONTROL, "no-store")], fill_phone(&st, include_str!("phone_setup.js"))).into_response()
+}
+
+/// Android installs CA certificates from Settings, not from the browser: serve it as a plain file.
+async fn ca_cert_android(State(st): State<Shared>) -> Response {
+    (
+        [(header::CONTENT_TYPE, "application/octet-stream"), (header::CONTENT_DISPOSITION, "attachment; filename=\"RevenueEstimatorHome.crt\"")],
+        st.ca_der.clone(),
+    )
+        .into_response()
 }
 
 /// Security headers for every response.
@@ -793,7 +822,8 @@ async fn main() {
         .route("/setup", get(setup_page))
         .route("/setup/new-code", post(new_pairing_code))
         .route("/phone-setup", get(phone_setup))
-        .route("/phone-setup.js", get(|| async { ([(header::CONTENT_TYPE, "text/javascript")], include_str!("phone_setup.js")) }))
+        .route("/phone-setup.js", get(phone_setup_js))
+        .route("/ca-android.crt", get(ca_cert_android))
         .route("/pkg/{f}", get(file_by_name))
         .fallback(static_file)
         .layer(axum::middleware::from_fn(security_headers))
@@ -820,7 +850,7 @@ async fn main() {
     println!("Revenue Estimator {VERSION}: desktop hub");
     println!("  Data:       {}", path.display());
     println!("  Desktop:    http://localhost:{HTTP_PORT}/");
-    println!("  iPhone:     https://{MDNS_HOST}:{HTTPS_PORT}/");
+    println!("  Phone:      https://{MDNS_HOST}:{HTTPS_PORT}/  (or https://<this PC's IP>:{HTTPS_PORT}/)");
     for ip in ips.iter().filter(|i| permitted_ip(i)) {
         println!("              https://{ip}:{HTTPS_PORT}/  (fallback)");
     }

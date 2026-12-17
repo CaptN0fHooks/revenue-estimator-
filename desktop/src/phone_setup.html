@@ -1,43 +1,66 @@
 <!DOCTYPE html>
 <html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
+<meta name="color-scheme" content="light">
 <title>Revenue Estimator setup</title>
-<style>body{font:17px/1.5 -apple-system,system-ui,sans-serif;padding:20px;max-width:560px;margin:auto;color:#1b1f24}
-a.btn{display:block;text-align:center;background:#0a7d55;color:#fff;padding:14px;border-radius:12px;text-decoration:none;font-weight:600;margin:16px 0}
+<style>body{font:17px/1.5 -apple-system,system-ui,"Segoe UI",Roboto,sans-serif;padding:20px;max-width:560px;margin:auto;color:#1b1f24;background:#fff}
+a.btn,button.btn{display:block;box-sizing:border-box;width:100%;text-align:center;background:#0a7d55;color:#fff;padding:14px;border:0;border-radius:12px;text-decoration:none;font:inherit;font-weight:600;margin:16px 0}
+a.btn.off{background:#9aa5ad;pointer-events:none}
 li{margin:8px 0} .tag{display:inline-block;background:#eaf7f1;color:#0a5c40;border-radius:999px;padding:2px 10px;font-size:14px;font-weight:600}
 .tip{background:#f3f5f7;border-radius:12px;padding:10px 12px;font-size:15px;color:#3d4750}
-.alt{font-size:15px;color:#57606a} [hidden]{display:none!important}</style></head><body>
+.ok{background:#eaf7f1;color:#0a5c40} .bad{background:#fff4dc;color:#8a5a00}
+.alt{font-size:15px;color:#57606a} h3{margin:28px 0 4px} [hidden]{display:none!important}
+code{word-break:break-all}</style></head><body>
 <h2>Revenue Estimator: phone setup</h2>
-<p>Your iPhone needs to trust your PC once before it can open the app securely.
-<span class="tag" id="browser">Safari</span></p>
+<p>Your phone needs to trust your PC once before it can open the app securely.
+<span class="tag" id="browser">Phone</span></p>
 
-<a class="btn" href="/ca.crt">Download the certificate</a>
+<h3>1. Trust your PC</h3>
+<a class="btn" id="certLink" href="/ca.crt">Download the certificate</a>
 
-<!-- Chrome on iPhone (user agent contains "CriOS") -->
-<div id="chrome" hidden>
+<!-- Android: Chrome or Samsung Internet -->
+<div id="android" hidden>
+  <ol>
+    <li>Tap <b>Download</b> if your browser asks. The file <b>RevenueEstimatorHome.crt</b> goes to <b>Downloads</b>.</li>
+    <li>Open the <b>Settings</b> app, tap the search icon and search for <b>CA certificate</b>. Tap it.<br>
+      <span class="alt"><b>Galaxy:</b> Settings › Security and privacy › More security settings › Install from device storage › <b>CA certificate</b>.<br>
+      <b>Pixel and others:</b> Settings › Security &amp; privacy › More security &amp; privacy › Encryption &amp; credentials › Install a certificate › <b>CA certificate</b>.</span></li>
+    <li>Tap <b>Install anyway</b>, confirm with your fingerprint or PIN, then pick <b>RevenueEstimatorHome.crt</b> from <b>Downloads</b>.</li>
+    <li>Come back to this page and tap <b>Check the connection</b> below.</li>
+  </ol>
+  <p class="tip">Android asks for a screen lock (PIN, pattern or password) before it installs a certificate. Afterwards it may show <i>"Network may be monitored"</i>. That only means a certificate you added is installed. Nothing leaves your Wi-Fi.</p>
+  <p class="alt"><b>Check it's yours:</b> after installing, open <b>View security certificates › User</b> (same Settings area) and tap <b>Revenue Estimator Home CA</b>. The SHA-256 fingerprint must be<br><code>{{FINGERPRINT}}</code><br>(also shown on the PC). If it doesn't match, remove it there.</p>
+</div>
+
+<!-- Chrome / Firefox / Edge on iPhone (installs the profile through Files) -->
+<div id="iosChrome" hidden>
   <ol>
     <li>When your browser asks, tap <b>Download</b>.</li>
     <li>Tap <b>Open in…</b> (or the download bar at the bottom), then <b>Save to Files</b>. Save it in <b>Downloads</b>.</li>
     <li>Open the <b>Files</b> app, go to <b>Downloads</b>, and tap <b>RevenueEstimatorHome.crt</b>. You should see <i>"Profile Downloaded"</i>.</li>
     <li>Open <b>Settings › Profile Downloaded › Install</b>.</li>
     <li>Open <b>Settings › General › About › Certificate Trust Settings</b> and turn on <b>Revenue Estimator Home CA</b>.</li>
-    <li>Go back to your PC's setup page and scan the second QR code.</li>
   </ol>
-  <p class="tip">If tapping the file in Files doesn't bring up a profile, copy this page's address, open it in <b>Safari</b>, and do just this certificate step there. You'll use Chrome for everything else.</p>
+  <p class="tip">If tapping the file in Files doesn't bring up a profile, open this page in <b>Safari</b> and do just this certificate step there.</p>
 </div>
 
-<!-- Safari (and anything else) -->
-<div id="safari">
+<!-- Safari on iPhone -->
+<div id="safari" hidden>
   <ol>
     <li>Tap <b>Allow</b>.</li>
     <li>Open <b>Settings › Profile Downloaded › Install</b>.</li>
     <li>Open <b>Settings › General › About › Certificate Trust Settings</b> and turn on <b>Revenue Estimator Home CA</b>.</li>
-    <li>Go back to your PC's setup page and scan the second QR code.</li>
   </ol>
 </div>
 
-<p class="alt"><b>Check it's yours:</b> on the Install screen, tap <b>More Details</b>. The SHA-256 fingerprint must be<br><code style="word-break:break-all">{{FINGERPRINT}}</code><br>(also shown in the PC window). If it doesn't match, don't install it.</p>
+<p class="alt" id="iosPrint" hidden><b>Check it's yours:</b> on the Install screen, tap <b>More Details</b>. The SHA-256 fingerprint must be<br><code>{{FINGERPRINT}}</code><br>(also shown on the PC). If it doesn't match, don't install it.</p>
 
-<p class="alt">The certificate is trusted on your whole phone, so it works in Safari, in Chrome, and in the Home Screen app.</p>
+<h3>2. Open the app</h3>
+<button class="btn" id="check" type="button">Check the connection</button>
+<p class="tip" id="result" hidden></p>
+<a class="btn off" id="open" href="{{APP_URL}}">Open the app</a>
+<p class="alt">Then install it: <span id="installHow">add it to your Home Screen from the browser menu</span>. Open it from its icon from now on.</p>
+
+<p class="alt">The certificate is trusted on your whole phone and works only for your PC's local addresses. It can't be used to read other websites.</p>
 
 <script src="/phone-setup.js"></script>
 </body></html>

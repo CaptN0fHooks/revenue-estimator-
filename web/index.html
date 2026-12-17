@@ -2,12 +2,15 @@
 <html lang="en">
 <head>
 <meta charset="utf-8">
-<meta name="viewport" content="width=device-width,initial-scale=1,viewport-fit=cover">
+<meta name="viewport" content="width=device-width,initial-scale=1,viewport-fit=cover,interactive-widget=resizes-content">
 <meta name="apple-mobile-web-app-capable" content="yes">
 <meta name="mobile-web-app-capable" content="yes">
 <meta name="apple-mobile-web-app-status-bar-style" content="default">
 <meta name="apple-mobile-web-app-title" content="Earnings">
-<meta name="theme-color" content="#0b6e4f">
+<meta name="theme-color" content="#f4f6f5" media="(prefers-color-scheme: light)">
+<meta name="theme-color" content="#0f1412" media="(prefers-color-scheme: dark)">
+<meta name="color-scheme" content="light dark">
+<meta name="format-detection" content="telephone=no">
 <link rel="manifest" href="/manifest.webmanifest">
 <link rel="apple-touch-icon" href="/apple-touch-icon.png">
 <link rel="stylesheet" href="/style.css">
@@ -79,7 +82,7 @@
       <label>Pairing code <input id="code" autocapitalize="characters" autocomplete="off" placeholder="from your PC's setup page"></label>
       <div class="btnrow"><button class="primary small" id="saveCode">Save &amp; sync</button></div>
       <p class="muted" id="syncDetail"></p>
-      <p class="muted desktop-only">On this PC: <a href="/setup">Pair your iPhone</a> · <a href="/export.csv">Export all days to Excel (CSV)</a> · <a href="#" id="openPhotos">Open slip photos folder</a></p>
+      <p class="muted desktop-only">On this PC: <a href="/setup">Pair your phone</a> · <a href="/export.csv">Export all days to Excel (CSV)</a> · <a href="#" id="openPhotos">Open slip photos folder</a></p>
     </div>
 
     <h2>Pay</h2>

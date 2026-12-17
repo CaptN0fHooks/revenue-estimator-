@@ -133,3 +133,14 @@ table.cmp.acc td { text-align: left; } table.cmp.acc th { text-align: left; }
 #exportDlg .btnrow, #cmpDlg .btnrow { flex-wrap: wrap; }
 .owed { margin: 10px 0 2px; padding: 10px 12px; border-radius: 12px; background: #fdecea; color: #8a1c13; }
 .check .amt { font-weight: 700; white-space: nowrap; }
+
+/* Touch (Android and iPhone): no grey tap flash, no double-tap zoom delay on controls,
+   pressed feedback since phones have no hover, and dialogs don't scroll the page behind. */
+html { -webkit-tap-highlight-color: transparent; }
+button, a, label, input, select, nav { touch-action: manipulation; }
+nav, .actions button, .sync { -webkit-user-select: none; user-select: none; }
+button:active { filter: brightness(.92); }
+.actions button:active { transform: scale(.98); }
+dialog { overscroll-behavior: contain; }
+body:has(dialog[open]) { overflow: hidden; }
+dialog:not(.viewer) { max-height: 92dvh; overflow-y: auto; }

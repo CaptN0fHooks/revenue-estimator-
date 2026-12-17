@@ -1,8 +1,9 @@
 // Offline support: the app shell is cached so the app opens and works at work
 // with no connection to your PC. Data lives in the phone's storage, not here.
-const CACHE = 'revest-v9';
+const CACHE = 'revest-v10';
 const SHELL = ['/', '/index.html', '/app.js', '/style.css', '/manifest.webmanifest',
-  '/pkg/wage_wasm.js', '/pkg/wage_wasm_bg.wasm', '/apple-touch-icon.png', '/icon-192.png',
+  '/pkg/wage_wasm.js', '/pkg/wage_wasm_bg.wasm', '/apple-touch-icon.png', '/icon-192.png', '/icon-512.png',
+  '/icon-maskable-192.png', '/icon-maskable-512.png', '/sc-today.png', '/sc-shifts.png', '/sc-pay.png',
   '/vendor/pdfjs/pdf.min.js', '/vendor/pdfjs/pdf.worker.min.js'];
 
 self.addEventListener('install', e => {
@@ -15,7 +16,7 @@ self.addEventListener('activate', e => {
 self.addEventListener('fetch', e => {
   const url = new URL(e.request.url);
   if (e.request.method !== 'GET' || url.origin !== location.origin) return;
-  if (/^\/(api|setup|ca\.crt|export\.csv|phone-setup)/.test(url.pathname)) return; // always live
+  if (/^\/(api|setup|ca(-android)?\.crt|export\.csv|phone-setup)/.test(url.pathname)) return; // always live
   const key = e.request.mode === 'navigate' ? '/index.html' : url.pathname;
   // Serve from cache instantly, refresh the cache in the background when the PC is reachable.
   e.respondWith(caches.open(CACHE).then(async c => {
